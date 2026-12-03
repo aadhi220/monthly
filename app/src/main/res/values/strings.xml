@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Monthly</string>
+    <string name="quick_add">Add spend</string>
+    <string name="widget_description">What is left this month, the top categories and an add button</string>
+</resources>

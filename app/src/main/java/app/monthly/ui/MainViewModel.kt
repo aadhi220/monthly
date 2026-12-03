@@ -1,0 +1,85 @@
+package app.monthly.ui
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.monthly.data.AccountEntity
+import app.monthly.data.CategoryEntity
+import app.monthly.data.ExpenseEntity
+import app.monthly.data.Repository
+import app.monthly.domain.MonthSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.YearMonth
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModel(val repo: Repository) : ViewModel() {
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T): StateFlow<T> =
+        stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+
+    val month = MutableStateFlow(YearMonth.now())
+    val categories: StateFlow<List<CategoryEntity>> = repo.categories.state(emptyList())
+    val accounts: StateFlow<List<AccountEntity>> = repo.accounts.state(emptyList())
+    val summary: StateFlow<MonthSummary?> = month.flatMapLatest { repo.month(it) }.state(null)
+    val expenses: StateFlow<List<ExpenseEntity>> = month.flatMapLatest { repo.monthExpenses(it) }.state(emptyList())
+    val history: StateFlow<List<MonthSummary>> = repo.history(YearMonth.now(), 6).state(emptyList())
+    val currentBudget: StateFlow<Long?> = repo.month(YearMonth.now()).map { it.budgetPaise }.state(null)
+    val savingsDone = MutableStateFlow(repo.settings.savingsDoneMonth)
+    val updates = UpdateModel(repo.settings, viewModelScope)
+    val budgetAsked = MutableStateFlow(repo.settings.budgetAsked)
+
+    /** First-launch answer: the monthly budget, from this month on. */
+    fun answerBudget(paise: Long?) {
+        repo.settings.budgetAsked = true
+        budgetAsked.value = true
+        if (paise != null) setBudget(paise)
+    }
+
+    fun shiftMonth(delta: Long) {
+        month.value = month.value.plusMonths(delta)
+    }
+
+    fun showMonth(m: YearMonth) {
+        month.value = m
+    }
+
+    fun save(e: ExpenseEntity) = viewModelScope.launch { repo.saveExpense(e) }
+    fun delete(id: Long) = viewModelScope.launch { repo.deleteExpense(id) }
+    fun setBudget(paise: Long) = viewModelScope.launch { repo.setBudget(YearMonth.now(), paise) }
+
+    fun addCategory(name: String) = viewModelScope.launch { repo.addCategory(name) }
+    fun updateCategory(c: CategoryEntity) = viewModelScope.launch { repo.updateCategory(c) }
+    fun moveCategory(id: Long, delta: Int) = viewModelScope.launch { repo.moveCategory(id, delta) }
+    fun addAccount(name: String) = viewModelScope.launch { repo.addAccount(name) }
+    fun updateAccount(a: AccountEntity) = viewModelScope.launch { repo.updateAccount(a) }
+    fun moveAccount(id: Long, delta: Int) = viewModelScope.launch { repo.moveAccount(id, delta) }
+
+    fun markSavingsDone(m: YearMonth) {
+        repo.settings.savingsDoneMonth = m.toString()
+        savingsDone.value = m.toString()
+    }
+
+    /** Applies a settings change, then refreshes the notification, widget and alarms. */
+    fun settingsChanged(change: () -> Unit) = viewModelScope.launch {
+        change()
+        repo.changed()
+    }
+
+    fun export(uri: Uri, done: (String) -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        val msg = runCatching { repo.exportJson(uri) }.fold({ "Backup saved" }, { "Backup failed: ${it.message}" })
+        withContext(Dispatchers.Main) { done(msg) }
+    }
+
+    fun import(uri: Uri, done: (String) -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        val msg = runCatching { repo.importJson(uri) }.fold({ "Restored $it spends" }, { "Import failed: ${it.message}" })
+        withContext(Dispatchers.Main) { done(msg) }
+    }
+}

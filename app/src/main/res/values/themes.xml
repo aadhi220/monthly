@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Monthly" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFBFBFB</item>
+    </style>
+    <style name="Theme.Monthly.Translucent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+</resources>

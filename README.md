@@ -1,0 +1,61 @@
+# Monthly
+
+Monthly: a simple monthly budget tracker for Android. You type every spend; it shows what's left of the month.
+
+There are no bank links, no SMS reading and no accounts. Your data stays on your phone.
+
+## Features
+
+- **One monthly budget.** Set it on first launch and change it any time in Settings.
+  Every calendar month starts again at the full budget. Nothing carries over.
+- **Dashboard.** What's left this month, what you can spend per day for the rest of it,
+  spend by category (donut chart), a split by how you paid, the month's spends and past months.
+- **Quick entry.** Amount, date (spends added late count in the month of their date), one
+  category, how you paid (Bank, Credit card, Cash, or your own), and an optional note.
+- **Add from the notification shade.** An ongoing notification has a reply field. Type `450`,
+  `450 food` or `450 food card lunch`: the amount first, then words that pick a category and
+  how you paid, then a note. "Fix it" opens the spend you just added.
+- **Daily reminder** ("Anything spent today?") at a time you choose.
+- **Home screen widget** with what's left, the top categories and an Add button, and a
+  **Quick Settings tile** that opens the add sheet.
+- **Month end.** Shows what was left (move it to savings) or how far over you went.
+- **Backup.** Export everything to a JSON file and import it again.
+- **Updates.** Settings → Check for updates looks for a newer release on GitHub and installs it.
+
+Light on the battery: no background service and no polling. The app sets two alarms, both
+inexact: the daily reminder and one just after midnight on the 1st. The internet permission
+is used only for the update check (once a day at most, when you open the app, or when you tap it).
+
+## Install
+
+Download the APK from the [latest release](https://github.com/aadhi220/monthly/releases/latest)
+and open it on your phone. Android asks you to allow installs from your browser or file manager
+the first time. Requires Android 8.0 or newer.
+
+## Build
+
+Requirements: JDK 17 or newer and the Android SDK (set `sdk.dir` in `local.properties`, or
+`ANDROID_HOME`).
+
+```
+./gradlew testDebugUnitTest   # unit tests
+./gradlew assembleDebug       # debug APK: app/build/outputs/apk/debug/
+./gradlew assembleRelease     # release APK (unsigned unless signing is set up)
+```
+
+Release signing reads a properties file with `storeFile`, `storePassword`, `keyAlias` and
+`keyPassword`. By default it looks for `monthly-signing/signing.properties` next to the project
+folder; point elsewhere with `-Pmonthly.signing=<path>` or the `MONTHLY_SIGNING` environment variable.
+
+## How it fits together
+
+| Path (under `app/src/main/java/app/monthly/`) | What |
+|---|---|
+| `domain/` | Plain Kotlin, unit tested: money in paise with Indian digit grouping, budgets, month totals, the notification text parser, version comparison. |
+| `data/` | Room database, repository, starting categories and accounts, JSON backup. |
+| `ui/` | Jetpack Compose screens (Material 3, light and dark). |
+| `notify/` | Notifications, the reminder and month alarms, the Quick Settings tile. |
+| `widget/` | Glance home screen widget. |
+| `update/` | GitHub release check, download and install. |
+
+Money is stored as whole paise in a `Long`. The app uses one currency, Indian rupees (₹).
