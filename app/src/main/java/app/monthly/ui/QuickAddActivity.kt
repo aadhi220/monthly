@@ -53,6 +53,7 @@ class QuickAddActivity : ComponentActivity() {
                             finish()
                         },
                         onDelete = editing?.let { e -> { app.scope.launch { repo.deleteExpense(e.id) }; finish() } },
+                        onAddCategory = { repo.addCategory(it) },
                     )
                 }
             }

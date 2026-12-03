@@ -96,11 +96,13 @@ private fun MainContent() {
                 Sheet.Add -> SpendForm(
                     categories, accounts, prefs.defaultCategoryId, prefs.defaultAccountId,
                     onSave = { vm.save(it); sheet = null },
+                    onAddCategory = { vm.repo.addCategory(it) },
                 )
                 is Sheet.Edit -> SpendForm(
                     categories, accounts, s.expense.categoryId, s.expense.accountId,
                     existing = s.expense,
                     onSave = { vm.save(it); sheet = null },
+                    onAddCategory = { vm.repo.addCategory(it) },
                     onDelete = { vm.delete(s.expense.id); sheet = null },
                 )
             }

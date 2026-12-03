@@ -15,6 +15,9 @@ interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY archived, sort_order, id")
     suspend fun all(): List<CategoryEntity>
 
+    @Query("SELECT * FROM categories WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun byName(name: String): CategoryEntity?
+
     @Query("SELECT COALESCE(MAX(sort_order), 0) FROM categories")
     suspend fun maxOrder(): Int
 

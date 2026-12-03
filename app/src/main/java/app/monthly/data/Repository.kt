@@ -108,9 +108,21 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
         changed()
     }
 
-    suspend fun addCategory(name: String) {
-        db.categories().insert(listOf(CategoryEntity(name = name.trim(), color = nextColor(), sortOrder = db.categories().maxOrder() + 1)))
+    /**
+     * Adds a category and returns its id. A name that already exists (any case) returns
+     * that category instead, unarchived. Null for a blank name.
+     */
+    suspend fun addCategory(name: String): Long? {
+        val clean = name.trim().replace(Regex("\\s+"), " ")
+        if (clean.isEmpty()) return null
+        val existing = db.categories().byName(clean)
+        if (existing != null) {
+            if (existing.archived) db.categories().update(listOf(existing.copy(archived = false)))
+        } else {
+            db.categories().insert(listOf(CategoryEntity(name = clean, color = nextColor(), sortOrder = db.categories().maxOrder() + 1)))
+        }
         changed()
+        return db.categories().byName(clean)?.id
     }
 
     suspend fun updateCategory(c: CategoryEntity) {

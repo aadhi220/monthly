@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 
 fun hexColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.Gray)
@@ -88,6 +91,8 @@ fun SpendForm(
     existing: ExpenseEntity? = null,
     onSave: (ExpenseEntity) -> Unit,
     onDelete: (() -> Unit)? = null,
+    /** Creates a category from the form and returns its id; null hides the "Add" chip. */
+    onAddCategory: (suspend (String) -> Long?)? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -101,6 +106,8 @@ fun SpendForm(
     var pickedAcc by rememberSaveable { mutableLongStateOf(existing?.accountId ?: 0L) }
     var note by rememberSaveable { mutableStateOf(existing?.note ?: "") }
     var pickingDate by remember { mutableStateOf(false) }
+    var newCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     // The lists can arrive after the first frame, so defaults are worked out on every pass.
     val catId = listOf(pickedCat, initialCategoryId).firstOrNull { id -> cats.any { it.id == id } } ?: cats.lastOrNull()?.id ?: 0L
     val accId = listOf(pickedAcc, initialAccountId).firstOrNull { id -> accs.any { it.id == id } } ?: accs.firstOrNull()?.id ?: 0L
@@ -151,6 +158,29 @@ fun SpendForm(
                     label = { Text(c.name) },
                     leadingIcon = { ColorDot(hexColor(c.color)) },
                 )
+            }
+            if (onAddCategory != null && newCategory == null) {
+                AssistChip(onClick = { newCategory = "" }, label = { Text("Add") }, leadingIcon = { Icon(Icons.Default.Add, null) })
+            }
+        }
+        if (onAddCategory != null) newCategory?.let { text ->
+            val nameFocus = remember { FocusRequester() }
+            fun add() = scope.launch {
+                onAddCategory(text)?.let { pickedCat = it }
+                newCategory = null
+            }
+            LaunchedEffect(Unit) { nameFocus.requestFocus() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { newCategory = it },
+                    label = { Text("New category") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) add() else newCategory = null }),
+                    modifier = Modifier.weight(1f).focusRequester(nameFocus),
+                )
+                TextButton(onClick = { if (text.isNotBlank()) add() else newCategory = null }) { Text(if (text.isBlank()) "Cancel" else "Add") }
             }
         }
 
