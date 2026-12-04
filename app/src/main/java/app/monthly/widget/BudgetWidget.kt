@@ -76,15 +76,22 @@ class BudgetWidget : GlanceAppWidget() {
             val d by data.collectAsState(first)
             val theme by themeFlow.collectAsState()
             val look = widgetLook(context, theme)
-            GlanceTheme(colors = look.first) { Content(d, look.second) }
+            if (look == null) {
+                // Android's own widget colours: the launcher recolours them as soon as the wallpaper changes.
+                GlanceTheme { Content(d, GlanceTheme.colors.widgetBackground) }
+            } else {
+                GlanceTheme(colors = look.first) { Content(d, look.second) }
+            }
         }
     }
 
     /**
-     * The widget's colours, following the app's theme setting rather than only the phone's:
-     * Light or Dark is used day and night alike. With "Pure black", the dark background is black.
+     * The widget's colours when the app's theme setting differs from the phone's default:
+     * Light or Dark is used day and night alike, and "Pure black" makes the dark background black.
+     * Null on System default without Pure black, so Android's own colours are used.
      */
-    private fun widgetLook(context: Context, theme: ThemeChoice): Pair<ColorProviders, ColorProvider> {
+    private fun widgetLook(context: Context, theme: ThemeChoice): Pair<ColorProviders, ColorProvider>? {
+        if (theme.mode == ThemeMode.SYSTEM && !theme.pureBlack) return null
         val (light, dark) = appSchemes(context, theme.pureBlack)
         val day = if (theme.mode == ThemeMode.DARK) dark else light
         val night = if (theme.mode == ThemeMode.LIGHT) light else dark
