@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -22,6 +23,10 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.color.ColorProvider
+import androidx.glance.color.ColorProviders
+import androidx.glance.material3.ColorProviders
+import androidx.glance.unit.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
@@ -36,11 +41,14 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import app.monthly.R
 import app.monthly.app
+import app.monthly.data.ThemeChoice
+import app.monthly.data.ThemeMode
 import app.monthly.domain.Money
 import app.monthly.domain.MonthSummary
 import app.monthly.notify.Texts
 import app.monthly.ui.MainActivity
 import app.monthly.ui.QuickAddActivity
+import app.monthly.ui.appSchemes
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
@@ -63,17 +71,38 @@ class BudgetWidget : GlanceAppWidget() {
             )
         }
         val first = data.first()
+        val themeFlow = repo.settings.theme
         provideContent {
             val d by data.collectAsState(first)
-            GlanceTheme { Content(d) }
+            val theme by themeFlow.collectAsState()
+            val look = widgetLook(context, theme)
+            GlanceTheme(colors = look.first) { Content(d, look.second) }
         }
     }
 
+    /**
+     * The widget's colours, following the app's theme setting rather than only the phone's:
+     * Light or Dark is used day and night alike. With "Pure black", the dark background is black.
+     */
+    private fun widgetLook(context: Context, theme: ThemeChoice): Pair<ColorProviders, ColorProvider> {
+        val (light, dark) = appSchemes(context, theme.pureBlack)
+        val day = if (theme.mode == ThemeMode.DARK) dark else light
+        val night = if (theme.mode == ThemeMode.LIGHT) light else dark
+        val colors = ColorProviders(light = day, dark = night)
+        val background = when {
+            !theme.pureBlack || theme.mode == ThemeMode.LIGHT -> colors.widgetBackground
+            theme.mode == ThemeMode.DARK -> ColorProvider(Color.Black)
+            // Follows the phone: the usual light background by day, black by night.
+            else -> ColorProvider(day = ColorProviders(light).widgetBackground.getColor(context), night = Color.Black)
+        }
+        return colors to background
+    }
+
     @Composable
-    private fun Content(d: WidgetData) {
+    private fun Content(d: WidgetData, background: ColorProvider) {
         val colors = GlanceTheme.colors
         val s = d.summary
-        Column(GlanceModifier.fillMaxSize().background(colors.widgetBackground).cornerRadius(20.dp).padding(14.dp)) {
+        Column(GlanceModifier.fillMaxSize().background(background).cornerRadius(20.dp).padding(14.dp)) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>())) {
                     Text(

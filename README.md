@@ -22,6 +22,7 @@ There are no bank links, no SMS reading and no accounts. Your data stays on your
 - **Home screen widget** with what's left, the top categories and an Add button, and a
   **Quick Settings tile** that opens the add sheet.
 - **Month end.** Shows what was left (move it to savings) or how far over you went.
+- **Themes.** System, light or dark, plus a pure black option for AMOLED screens.
 - **Backup.** Export everything to a JSON file and import it again.
 - **Updates.** Settings → Check for updates looks for a newer release on GitHub and installs it.
 

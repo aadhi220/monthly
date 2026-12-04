@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.monthly.data.ThemeMode
 import app.monthly.domain.Money
 import app.monthly.update.Updater
 import java.time.LocalDate
@@ -76,6 +78,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var pickingTime by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Pair<String, Item?>?>(null) } // ("category"|"account", item or null for new)
     var confirmImport by remember { mutableStateOf(false) }
+    var pickingTheme by remember { mutableStateOf(false) }
+    val theme by settings.theme.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -145,6 +149,25 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 onAdd = { editing = "account" to null },
             )
             item {
+                SectionTitle("Appearance")
+                ListItem(
+                    headlineContent = { Text("Theme") },
+                    supportingContent = { Text(themeLabel(theme.mode)) },
+                    modifier = Modifier.clickable { pickingTheme = true },
+                )
+                ListItem(
+                    headlineContent = { Text("Pure black") },
+                    supportingContent = {
+                        Text(if (theme.mode == ThemeMode.LIGHT) "Only used with a dark theme" else "Black background when dark, for AMOLED screens")
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = theme.pureBlack,
+                            onCheckedChange = { vm.settingsChanged { settings.setTheme(theme.copy(pureBlack = it)) } },
+                            enabled = theme.mode != ThemeMode.LIGHT,
+                        )
+                    },
+                )
                 SectionTitle("Backup")
                 ListItem(
                     headlineContent = { Text("Export backup") },
@@ -202,6 +225,26 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
             editing = null
         }
+    }
+    if (pickingTheme) {
+        AlertDialog(
+            onDismissRequest = { pickingTheme = false },
+            title = { Text("Theme") },
+            text = {
+                Column {
+                    ThemeMode.entries.forEach { mode ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.settingsChanged { settings.setTheme(theme.copy(mode = mode)) }; pickingTheme = false }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = theme.mode == mode, onClick = { vm.settingsChanged { settings.setTheme(theme.copy(mode = mode)) }; pickingTheme = false })
+                            Text(themeLabel(mode))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickingTheme = false }) { Text("Close") } },
+        )
     }
     if (confirmImport) {
         AlertDialog(
@@ -263,6 +306,12 @@ private fun LazyListScope.listSection(
             modifier = Modifier.clickable { onEdit(c) },
         )
     }
+}
+
+private fun themeLabel(mode: ThemeMode) = when (mode) {
+    ThemeMode.SYSTEM -> "System default"
+    ThemeMode.LIGHT -> "Light"
+    ThemeMode.DARK -> "Dark"
 }
 
 @Composable

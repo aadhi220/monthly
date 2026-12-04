@@ -2,10 +2,24 @@ package app.monthly.data
 
 import android.content.Context
 import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Small app settings in SharedPreferences. The budget itself lives in the database. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Light, dark or the system's choice, and true black when dark. Screens follow it at once. */
+    val theme = MutableStateFlow(
+        ThemeChoice(
+            runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
+            prefs.getBoolean("pure_black", false),
+        ),
+    )
+
+    fun setTheme(t: ThemeChoice) {
+        prefs.edit { putString("theme_mode", t.mode.name).putBoolean("pure_black", t.pureBlack) }
+        theme.value = t
+    }
 
     /** Categories, accounts and the first budget have been created. */
     var seededV2: Boolean
@@ -60,3 +74,8 @@ class Settings(context: Context) {
         get() = prefs.getString("savings_done_month", "") ?: ""
         set(v) = prefs.edit { putString("savings_done_month", v) }
 }
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+/** [pureBlack]: a true black background in dark mode, for AMOLED screens. */
+data class ThemeChoice(val mode: ThemeMode = ThemeMode.SYSTEM, val pureBlack: Boolean = false)
