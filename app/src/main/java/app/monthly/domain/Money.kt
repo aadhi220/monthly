@@ -16,6 +16,17 @@ object Money {
         return if (rest == 0L) "$sign₹$rupees" else "$sign₹$rupees.${rest.toString().padStart(2, '0')}"
     }
 
+    /** Short form for small spaces: "₹450", "₹1.2k", "₹12k", "₹1.5L". Whole rupees, rounded down. */
+    fun short(paise: Long): String {
+        val r = paise / 100
+        return when {
+            r < 1_000 -> "₹$r"
+            r < 10_000 -> "₹${r / 1_000}.${r % 1_000 / 100}k".replace(".0k", "k")
+            r < 1_00_000 -> "₹${r / 1_000}k"
+            else -> "₹${r / 1_00_000}.${r % 1_00_000 / 10_000}L".replace(".0L", "L")
+        }
+    }
+
     /** Plain number for an edit field: "1234.5" → "1234.50", whole rupees without decimals. */
     fun toInput(paise: Long): String {
         val rest = paise % 100

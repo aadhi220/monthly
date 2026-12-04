@@ -27,6 +27,14 @@ class MoneyTest {
         assertNull(Money.parse(""))
     }
 
+    @Test fun shortForm() {
+        assertEquals("₹450", Money.short(45_000))
+        assertEquals("₹1k", Money.short(1_00_000))
+        assertEquals("₹1.2k", Money.short(1_25_000))
+        assertEquals("₹12k", Money.short(12_50_000))
+        assertEquals("₹1.5L", Money.short(1_50_00_000))
+    }
+
     @Test fun inputRoundTrips() {
         assertEquals("450", Money.toInput(45_000))
         assertEquals("99.50", Money.toInput(9_950))

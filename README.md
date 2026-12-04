@@ -10,6 +10,9 @@ There are no bank links, no SMS reading and no accounts. Your data stays on your
   Every calendar month starts again at the full budget. Nothing carries over.
 - **Dashboard.** What's left this month, what you can spend per day for the rest of it,
   spend by category (donut chart), a split by how you paid, the month's spends and past months.
+- **Day, Week and Month views.** Switch at the top. Day and Week show only what you spent
+  (with categories and how you paid); Week adds a bar for each day, Monday to Sunday. Tap a bar
+  to open that day. The budget and what's left stay in the Month view.
 - **Quick entry.** Amount, date (spends added late count in the month of their date), one
   category, how you paid (Bank, Credit card, Cash, or your own), and an optional note.
 - **Add from the notification shade.** An ongoing notification has a reply field. Type `450`,

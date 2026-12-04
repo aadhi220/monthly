@@ -8,16 +8,22 @@ import app.monthly.data.CategoryEntity
 import app.monthly.data.ExpenseEntity
 import app.monthly.data.Repository
 import app.monthly.domain.MonthSummary
+import app.monthly.domain.Period
+import app.monthly.domain.PeriodSummary
+import app.monthly.domain.Span
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.YearMonth
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -25,11 +31,20 @@ class MainViewModel(val repo: Repository) : ViewModel() {
     private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
-    val month = MutableStateFlow(YearMonth.now())
+    /** The day, week or month on screen. Starts on today, in the span the user last chose. */
+    val period = MutableStateFlow(
+        Period(runCatching { Span.valueOf(repo.settings.viewSpan) }.getOrDefault(Span.MONTH), LocalDate.now()),
+    )
+    val month: StateFlow<YearMonth> = period.map { it.month }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, period.value.month)
     val categories: StateFlow<List<CategoryEntity>> = repo.categories.state(emptyList())
     val accounts: StateFlow<List<AccountEntity>> = repo.accounts.state(emptyList())
     val summary: StateFlow<MonthSummary?> = month.flatMapLatest { repo.month(it) }.state(null)
-    val expenses: StateFlow<List<ExpenseEntity>> = month.flatMapLatest { repo.monthExpenses(it) }.state(emptyList())
+    /** Spends in the period on screen (day, week or month). */
+    val expenses: StateFlow<List<ExpenseEntity>> = period.flatMapLatest { repo.periodExpenses(it) }.state(emptyList())
+    /** Totals for a day or week. Null in month view. */
+    val periodSummary: StateFlow<PeriodSummary?> =
+        period.flatMapLatest { p -> if (p.span == Span.MONTH) flowOf(null) else repo.periodSummary(p) }.state(null)
     val history: StateFlow<List<MonthSummary>> = repo.history(YearMonth.now(), 6).state(emptyList())
     val currentBudget: StateFlow<Long?> = repo.month(YearMonth.now()).map { it.budgetPaise }.state(null)
     val savingsDone = MutableStateFlow(repo.settings.savingsDoneMonth)
@@ -43,12 +58,26 @@ class MainViewModel(val repo: Repository) : ViewModel() {
         if (paise != null) setBudget(paise)
     }
 
-    fun shiftMonth(delta: Long) {
-        month.value = month.value.plusMonths(delta)
+    fun shift(delta: Int) {
+        period.value = period.value.shift(delta, LocalDate.now())
     }
 
+    /** Switches between day, week and month, keeping the date in view. */
+    fun showSpan(span: Span) {
+        repo.settings.viewSpan = span.name
+        period.value = period.value.copy(span = span)
+    }
+
+    /** Opens one day, e.g. from a bar in the week chart. */
+    fun showDay(date: LocalDate) {
+        repo.settings.viewSpan = Span.DAY.name
+        period.value = Period(Span.DAY, date)
+    }
+
+    /** Opens a month from the history list, on its last day (or today for the current month). */
     fun showMonth(m: YearMonth) {
-        month.value = m
+        val today = LocalDate.now()
+        period.value = Period(Span.MONTH, minOf(m.atEndOfMonth(), today))
     }
 
     fun save(e: ExpenseEntity) = viewModelScope.launch { repo.saveExpense(e) }

@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.monthly.app
 import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Budgets
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
 /** What the add/edit sheet is showing: a new spend, or an existing one. */
 private sealed interface Sheet {
-    data object Add : Sheet
+    data class Add(val date: LocalDate?) : Sheet
     data class Edit(val expense: ExpenseEntity) : Sheet
 }
 
@@ -84,7 +85,7 @@ private fun MainContent() {
         BackHandler { settings = false }
         SettingsScreen(vm, onBack = { settings = false })
     } else {
-        Dashboard(vm, onSettings = { settings = true }, onAdd = { sheet = Sheet.Add }, onEdit = { sheet = Sheet.Edit(it) })
+        Dashboard(vm, onSettings = { settings = true }, onAdd = { sheet = Sheet.Add(it) }, onEdit = { sheet = Sheet.Edit(it) })
     }
 
     sheet?.let { s ->
@@ -93,10 +94,11 @@ private fun MainContent() {
         val prefs = vm.repo.settings
         ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             when (s) {
-                Sheet.Add -> SpendForm(
+                is Sheet.Add -> SpendForm(
                     categories, accounts, prefs.defaultCategoryId, prefs.defaultAccountId,
                     onSave = { vm.save(it); sheet = null },
                     onAddCategory = { vm.repo.addCategory(it) },
+                    initialDate = s.date,
                 )
                 is Sheet.Edit -> SpendForm(
                     categories, accounts, s.expense.categoryId, s.expense.accountId,

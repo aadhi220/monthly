@@ -50,6 +50,11 @@ class Settings(context: Context) {
         get() = prefs.getString("pending_update", "") ?: ""
         set(v) = prefs.edit { putString("pending_update", v) }
 
+    /** Dashboard view: "DAY", "WEEK" or "MONTH". */
+    var viewSpan: String
+        get() = prefs.getString("view_span", "MONTH") ?: "MONTH"
+        set(v) = prefs.edit { putString("view_span", v) }
+
     /** Last month ("2026-11") whose leftover the user marked as moved to Savings. */
     var savingsDoneMonth: String
         get() = prefs.getString("savings_done_month", "") ?: ""

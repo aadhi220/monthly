@@ -93,6 +93,8 @@ fun SpendForm(
     onDelete: (() -> Unit)? = null,
     /** Creates a category from the form and returns its id; null hides the "Add" chip. */
     onAddCategory: (suspend (String) -> Long?)? = null,
+    /** Date a new spend starts on, e.g. the past day being viewed. Default today. */
+    initialDate: LocalDate? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
@@ -101,7 +103,7 @@ fun SpendForm(
     val accs = accounts.filter { !it.archived || it.id == existing?.accountId }
 
     var amount by rememberSaveable { mutableStateOf(existing?.let { Money.toInput(it.amountPaise) } ?: "") }
-    var epochDay by rememberSaveable { mutableLongStateOf((originalDate ?: today).toEpochDay()) }
+    var epochDay by rememberSaveable { mutableLongStateOf((originalDate ?: initialDate?.takeIf { !it.isAfter(today) } ?: today).toEpochDay()) }
     var pickedCat by rememberSaveable { mutableLongStateOf(existing?.categoryId ?: 0L) }
     var pickedAcc by rememberSaveable { mutableLongStateOf(existing?.accountId ?: 0L) }
     var note by rememberSaveable { mutableStateOf(existing?.note ?: "") }
@@ -109,7 +111,9 @@ fun SpendForm(
     var newCategory by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // The lists can arrive after the first frame, so defaults are worked out on every pass.
-    val catId = listOf(pickedCat, initialCategoryId).firstOrNull { id -> cats.any { it.id == id } } ?: cats.lastOrNull()?.id ?: 0L
+    // With no default set, "Others" (not the newest category, which now sorts after it).
+    val catId = listOf(pickedCat, initialCategoryId).firstOrNull { id -> cats.any { it.id == id } }
+        ?: (cats.firstOrNull { it.name == "Others" } ?: cats.lastOrNull())?.id ?: 0L
     val accId = listOf(pickedAcc, initialAccountId).firstOrNull { id -> accs.any { it.id == id } } ?: accs.firstOrNull()?.id ?: 0L
     val date = LocalDate.ofEpochDay(epochDay)
     val focus = remember { FocusRequester() }

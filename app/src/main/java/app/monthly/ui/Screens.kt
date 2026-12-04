@@ -1,6 +1,8 @@
 package app.monthly.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -49,6 +56,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Money
 import app.monthly.domain.MonthSummary
+import app.monthly.domain.Period
+import app.monthly.domain.PeriodSummary
+import app.monthly.domain.Share
+import app.monthly.domain.Span
 import app.monthly.notify.Texts
 import java.time.Instant
 import java.time.LocalDate
@@ -64,7 +75,66 @@ fun YearMonth.label(short: Boolean = false): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: () -> Unit, onEdit: (ExpenseEntity) -> Unit) {
+fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> Unit, onEdit: (ExpenseEntity) -> Unit) {
+    val period by vm.period.collectAsStateWithLifecycle()
+    val today = LocalDate.now()
+    val previous = when (period.span) {
+        Span.DAY -> "Previous day"
+        Span.WEEK -> "Previous week"
+        Span.MONTH -> "Previous month"
+    }
+
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { vm.shift(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, previous) }
+                            Text(period.label(today), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { vm.shift(1) }, enabled = !period.isCurrent(today)) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, previous.replace("Previous", "Next"))
+                            }
+                        }
+                    },
+                    actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") } },
+                )
+                SpanSwitch(period.span, vm::showSpan)
+            }
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                // A past day in day view: the new spend starts on that day.
+                onClick = { onAdd(period.anchor.takeIf { period.span == Span.DAY && it != today }) },
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("Add spend") },
+            )
+        },
+    ) { pad ->
+        val padding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = 96.dp)
+        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit) else PeriodView(vm, padding, today, onEdit)
+    }
+}
+
+/** Day · Week · Month, under the title. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpanSwitch(selected: Span, onSelect: (Span) -> Unit) {
+    val spans = listOf(Span.DAY to "Day", Span.WEEK to "Week", Span.MONTH to "Month")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        spans.forEachIndexed { i, (span, text) ->
+            SegmentedButton(
+                selected = span == selected,
+                onClick = { onSelect(span) },
+                shape = SegmentedButtonDefaults.itemShape(i, spans.size),
+            ) { Text(text) }
+        }
+    }
+}
+
+/** The month: what's left of the budget, per day, charts, spends and past months. */
+@Composable
+private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit) {
     val month by vm.month.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val expenses by vm.expenses.collectAsStateWithLifecycle()
@@ -75,80 +145,167 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: () -> Unit, onEd
     val update by vm.updates.available.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
     val accById = accounts.associateBy { it.id }
-    val today = LocalDate.now()
     val current = YearMonth.from(today)
+    val s = summary?.takeIf { it.month == month } ?: return
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { vm.shiftMonth(-1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month") }
-                        Text(month.label())
-                        IconButton(onClick = { vm.shiftMonth(1) }, enabled = month < current) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month")
-                        }
-                    }
-                },
-                actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") } },
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Add spend") })
-        },
-    ) { pad ->
-        val s = summary ?: return@Scaffold
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            update?.let { r ->
-                item { Notice("Update available: Monthly ${r.tag.removePrefix("v")}", "Update", false) { vm.updates.show(r) } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        update?.let { r ->
+            item { Notice("Update available: Monthly ${r.tag.removePrefix("v")}", "Update", false) { vm.updates.show(r) } }
+        }
+        // Month-end: last month's leftover goes to Savings (or the overspend came from Emergency).
+        val last = history.firstOrNull { it.month == current.minusMonths(1) }
+        if (month == current && last != null && last.spentPaise > 0 && savingsDone != last.month.toString()) {
+            item {
+                Notice(Texts.monthEnd(last), if (last.isOver) "OK" else "Done, moved", last.isOver) { vm.markSavingsDone(last.month) }
             }
-            // Month-end: last month's leftover goes to Savings (or the overspend came from Emergency).
-            val last = history.firstOrNull { it.month == current.minusMonths(1) }
-            if (month == current && last != null && last.spentPaise > 0 && savingsDone != last.month.toString()) {
-                item {
-                    Notice(Texts.monthEnd(last), if (last.isOver) "OK" else "Done, moved", last.isOver) { vm.markSavingsDone(last.month) }
+        }
+        if (month == current && today.dayOfMonth == today.lengthOfMonth() && s.leftPaise > 0) {
+            item { Notice("Last day: what's left (${Money.format(s.leftPaise)}) goes to Savings tomorrow.", null, false) {} }
+        }
+        item { Hero(s, today) }
+        if (s.byCategory.isNotEmpty()) {
+            item {
+                Section("By category") {
+                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) })
                 }
             }
-            if (month == current && today.dayOfMonth == today.lengthOfMonth() && s.leftPaise > 0) {
-                item { Notice("Last day: what's left (${Money.format(s.leftPaise)}) goes to Savings tomorrow.", null, false) {} }
-            }
-            item { Hero(s, today) }
-            if (s.byCategory.isNotEmpty()) {
-                item {
-                    Section("By category") {
-                        CategoryDonut(s, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) })
+            item {
+                Section("Paid with") {
+                    s.byAccount.forEach { share ->
+                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.spentPaise, MaterialTheme.colorScheme.primary)
                     }
                 }
-                item {
-                    Section("Paid with") {
-                        s.byAccount.forEach { share ->
-                            ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.spentPaise, MaterialTheme.colorScheme.primary)
-                        }
+            }
+        }
+        item {
+            Section(if (expenses.isEmpty()) "No spends yet" else "Spends") {
+                expenses.forEachIndexed { i, e ->
+                    if (i > 0) HorizontalDivider()
+                    SpendRow(e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today) { onEdit(e) }
+                }
+            }
+        }
+        if (history.any { it.spentPaise > 0 && it.month != current }) {
+            item {
+                Section("Past months") {
+                    history.filter { it.month != current && it.spentPaise > 0 }.forEach { h -> HistoryRow(h) { vm.showMonth(h.month) } }
+                }
+            }
+        }
+    }
+}
+
+/** A day or a week: only what was spent. The budget belongs to the month view. */
+@Composable
+private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit) {
+    val period by vm.period.collectAsStateWithLifecycle()
+    val summary by vm.periodSummary.collectAsStateWithLifecycle()
+    val expenses by vm.expenses.collectAsStateWithLifecycle()
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val catById = categories.associateBy { it.id }
+    val accById = accounts.associateBy { it.id }
+    val s = summary?.takeIf { it.period == period } ?: return
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { SpentHero(s, today) }
+        if (period.span == Span.WEEK) {
+            item { Section("Each day") { WeekBars(s, today, onDay = vm::showDay) } }
+        }
+        if (s.byCategory.isNotEmpty()) {
+            item {
+                Section("By category") {
+                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) })
+                }
+            }
+            item {
+                Section("Paid with") {
+                    s.byAccount.forEach { share ->
+                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.spentPaise, MaterialTheme.colorScheme.primary)
                     }
                 }
             }
             item {
-                Section(if (expenses.isEmpty()) "No spends yet" else "Spends") {
+                Section("Spends") {
                     expenses.forEachIndexed { i, e ->
                         if (i > 0) HorizontalDivider()
                         SpendRow(e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today) { onEdit(e) }
                     }
                 }
             }
-            if (history.any { it.spentPaise > 0 && it.month != current }) {
-                item {
-                    Section("Past months") {
-                        history.filter { it.month != current && it.spentPaise > 0 }.forEach { h -> HistoryRow(h) { vm.showMonth(h.month) } }
-                    }
-                }
+        }
+    }
+}
+
+/** "₹450 spent today · 3 spends". */
+@Composable
+private fun SpentHero(s: PeriodSummary, today: LocalDate) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text(Money.format(s.spentPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+            val what = s.period.spentPhrase(today)
+            val detail = when {
+                s.count == 0 -> if (s.period.isCurrent(today)) "Nothing spent yet" else "Nothing spent"
+                s.count == 1 -> "$what · 1 spend"
+                else -> "$what · ${s.count} spends"
+            }
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (s.period.span == Span.WEEK) {
+                Text(
+                    s.period.weekRange(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
 }
+
+/** Seven bars, Monday to Sunday. Tap one to open that day. Days after today are faded. */
+@Composable
+private fun WeekBars(s: PeriodSummary, today: LocalDate, onDay: (LocalDate) -> Unit) {
+    val max = s.perDay.maxOf { it.second }.coerceAtLeast(1)
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Row(Modifier.fillMaxWidth().height(140.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+        s.perDay.forEach { (day, paise) ->
+            val future = day.isAfter(today)
+            Column(
+                Modifier.weight(1f).fillMaxHeight().clickable(enabled = !future) { onDay(day) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                Text(
+                    if (paise > 0) Money.short(paise) else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
+                    val fraction = (paise.toFloat() / max).coerceIn(0f, 1f)
+                    Box(
+                        Modifier.fillMaxWidth(0.7f).fillMaxHeight(fraction.coerceAtLeast(0.03f))
+                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                            .background(if (paise > 0) primary else track),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
+                    color = when {
+                        day == today -> primary
+                        future -> MaterialTheme.colorScheme.outline
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun Notice(text: String, button: String?, warn: Boolean, onButton: () -> Unit) {
@@ -206,7 +363,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun CategoryDonut(s: MonthSummary, names: Map<Long, String>, colors: Map<Long, Color>) {
+private fun CategoryDonut(spent: Long, shares: List<Share>, names: Map<Long, String>, colors: Map<Long, Color>) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
@@ -216,23 +373,23 @@ private fun CategoryDonut(s: MonthSummary, names: Map<Long, String>, colors: Map
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
                 var start = -90f
-                val total = s.spentPaise.toFloat().coerceAtLeast(1f)
-                s.byCategory.forEach { share ->
+                val total = spent.toFloat().coerceAtLeast(1f)
+                shares.forEach { share ->
                     val sweep = 360f * share.amountPaise / total
-                    val gap = if (s.byCategory.size > 1) 1.5f else 0f
+                    val gap = if (shares.size > 1) 1.5f else 0f
                     drawArc(colors[share.id] ?: Color.Gray, start, (sweep - gap).coerceAtLeast(0.5f), false, Offset(inset, inset), arcSize, style = Stroke(stroke))
                     start += sweep
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(Money.format(s.spentPaise), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(Money.format(spent), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text("spent", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(16.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            s.byCategory.forEach { share ->
-                val pct = (100.0 * share.amountPaise / s.spentPaise.coerceAtLeast(1)).toInt()
+            shares.forEach { share ->
+                val pct = (100.0 * share.amountPaise / spent.coerceAtLeast(1)).toInt()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ColorDot(colors[share.id] ?: Color.Gray)
                     Spacer(Modifier.width(8.dp))

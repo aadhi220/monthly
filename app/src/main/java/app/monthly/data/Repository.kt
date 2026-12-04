@@ -9,11 +9,15 @@ import app.monthly.domain.ExpenseAmount
 import app.monthly.domain.MonthSummary
 import app.monthly.domain.MonthTotals
 import app.monthly.domain.Named
+import app.monthly.domain.Period
+import app.monthly.domain.PeriodSummary
+import app.monthly.domain.PeriodTotals
 import app.monthly.notify.Alarms
 import app.monthly.notify.QuickNotification
 import app.monthly.widget.BudgetWidget
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -36,6 +40,15 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
         val (start, end) = MonthTotals.bounds(month, zone)
         return db.expenses().observeRange(start, end)
     }
+
+    /** Expenses in a day, week or month, newest first. */
+    fun periodExpenses(p: Period): Flow<List<ExpenseEntity>> {
+        val (start, end) = p.bounds(zone)
+        return db.expenses().observeRange(start, end)
+    }
+
+    fun periodSummary(p: Period): Flow<PeriodSummary> =
+        periodExpenses(p).map { list -> PeriodTotals.compute(p, list.map { it.amount() }, zone) }
 
     /** The [count] months ending with [last], newest first. */
     fun history(last: YearMonth, count: Int): Flow<List<MonthSummary>> {
