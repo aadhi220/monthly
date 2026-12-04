@@ -2,6 +2,8 @@ package app.monthly.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -39,7 +41,10 @@ import app.monthly.domain.MonthSummary
 import app.monthly.notify.Texts
 import app.monthly.ui.MainActivity
 import app.monthly.ui.QuickAddActivity
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
+import java.time.YearMonth
 
 private data class WidgetData(val summary: MonthSummary, val perDay: Long?, val top: List<Pair<Long, Pair<String, Long>>>)
 
@@ -47,13 +52,21 @@ private data class WidgetData(val summary: MonthSummary, val perDay: Long?, val 
 class BudgetWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.app.repo
-        val s = repo.currentSummary()
-        val names = repo.allCategories().associate { it.id to it.name }
-        val data = WidgetData(
-            s, s.perDayPaise(LocalDate.now(repo.zone)),
-            s.byCategory.take(3).map { it.id to ((names[it.id] ?: "?") to it.amountPaise) },
-        )
-        provideContent { GlanceTheme { Content(data) } }
+        // Watch the database while Glance keeps this widget's session open, so a spend saved
+        // during the session redraws it at once. Reading once here would leave the session
+        // showing old totals until it closes. The watch ends with the session: nothing polls.
+        val data = combine(repo.month(YearMonth.now(repo.zone)), repo.categories) { s, cats ->
+            val names = cats.associate { it.id to it.name }
+            WidgetData(
+                s, s.perDayPaise(LocalDate.now(repo.zone)),
+                s.byCategory.take(3).map { it.id to ((names[it.id] ?: "?") to it.amountPaise) },
+            )
+        }
+        val first = data.first()
+        provideContent {
+            val d by data.collectAsState(first)
+            GlanceTheme { Content(d) }
+        }
     }
 
     @Composable
