@@ -35,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
@@ -86,7 +87,8 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> 
 
     Scaffold(
         topBar = {
-            Column {
+            // A solid background, so the list does not show through the header as it scrolls.
+            Surface(color = MaterialTheme.colorScheme.surface) { Column {
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -100,7 +102,7 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> 
                     actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") } },
                 )
                 SpanSwitch(period.span, vm::showSpan)
-            }
+            } }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
