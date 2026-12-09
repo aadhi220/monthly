@@ -7,6 +7,9 @@ import app.monthly.data.AccountEntity
 import app.monthly.data.CategoryEntity
 import app.monthly.data.ExpenseEntity
 import app.monthly.data.Repository
+import app.monthly.domain.AnalysisFilter
+import app.monthly.domain.AnalysisResult
+import app.monthly.domain.DateSpan
 import app.monthly.domain.MonthSummary
 import app.monthly.domain.Period
 import app.monthly.domain.PeriodSummary
@@ -56,6 +59,16 @@ class MainViewModel(val repo: Repository) : ViewModel() {
         repo.settings.budgetAsked = true
         budgetAsked.value = true
         if (paise != null) setBudget(paise)
+    }
+
+    /** The Analysis screen's filter. Starts on this month, all categories and accounts. */
+    val analysisFilter = MutableStateFlow(AnalysisFilter(DateSpan.month(YearMonth.now())))
+    val analysis: StateFlow<Pair<AnalysisResult, List<ExpenseEntity>>?> =
+        analysisFilter.flatMapLatest { repo.analysis(it) }.state(null)
+
+    /** Opens Analysis on a span, optionally on one category (e.g. from a dashboard row). */
+    fun openAnalysis(span: DateSpan, categoryId: Long? = null) {
+        analysisFilter.value = AnalysisFilter(span, setOfNotNull(categoryId))
     }
 
     fun shift(delta: Int) {

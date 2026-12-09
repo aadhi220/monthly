@@ -3,6 +3,9 @@ package app.monthly.data
 import android.content.Context
 import android.net.Uri
 import androidx.room3.withWriteTransaction
+import app.monthly.domain.Analysis
+import app.monthly.domain.AnalysisFilter
+import app.monthly.domain.AnalysisResult
 import app.monthly.domain.BudgetEntry
 import app.monthly.domain.Budgets
 import app.monthly.domain.ExpenseAmount
@@ -49,6 +52,19 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
 
     fun periodSummary(p: Period): Flow<PeriodSummary> =
         periodExpenses(p).map { list -> PeriodTotals.compute(p, list.map { it.amount() }, zone) }
+
+    /**
+     * An analysis and the spends that match it (newest first). Loads the span plus the
+     * 6-month trend in one query and updates when spends change.
+     */
+    fun analysis(filter: AnalysisFilter): Flow<Pair<AnalysisResult, List<ExpenseEntity>>> {
+        val (start, end) = Analysis.loadSpan(filter).bounds(zone)
+        val (fs, fe) = filter.span.bounds(zone)
+        return combine(budgets, db.expenses().observeRange(start, end)) { b, list ->
+            Analysis.compute(filter, list.map { it.amount() }, b.entries(), zone) to
+                list.filter { it.at in fs until fe && filter.matches(it.amount()) }
+        }
+    }
 
     /** The [count] months ending with [last], newest first. */
     fun history(last: YearMonth, count: Int): Flow<List<MonthSummary>> {

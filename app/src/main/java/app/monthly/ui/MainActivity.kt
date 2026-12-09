@@ -58,6 +58,7 @@ private fun MainContent() {
     val context = LocalContext.current
     val vm: MainViewModel = viewModel { MainViewModel(context.app.repo) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var analysis by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
 
     val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -81,11 +82,22 @@ private fun MainContent() {
     }
     UpdateDialog(vm.updates)
 
-    if (settings) {
-        BackHandler { settings = false }
-        SettingsScreen(vm, onBack = { settings = false })
-    } else {
-        Dashboard(vm, onSettings = { settings = true }, onAdd = { sheet = Sheet.Add(it) }, onEdit = { sheet = Sheet.Edit(it) })
+    when {
+        settings -> {
+            BackHandler { settings = false }
+            SettingsScreen(vm, onBack = { settings = false })
+        }
+        analysis -> {
+            BackHandler { analysis = false }
+            AnalysisScreen(vm, onBack = { analysis = false }, onEdit = { sheet = Sheet.Edit(it) })
+        }
+        else -> Dashboard(
+            vm,
+            onSettings = { settings = true },
+            onAdd = { sheet = Sheet.Add(it) },
+            onEdit = { sheet = Sheet.Edit(it) },
+            onAnalysis = { analysis = true },
+        )
     }
 
     sheet?.let { s ->

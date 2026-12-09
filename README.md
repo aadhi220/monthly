@@ -13,6 +13,10 @@ There are no bank links, no SMS reading and no accounts. Your data stays on your
 - **Day, Week and Month views.** Switch at the top. Day and Week show only what you spent
   (with categories and how you paid); Week adds a bar for each day, Monday to Sunday. Tap a bar
   to open that day. The budget and what's left stay in the Month view.
+- **Analysis.** Filter by period (a month, the last few months, or any dates), by category and by
+  how you paid. See the total, its share of the month's budget, a bar per category (tap to filter),
+  a 6-month trend for the same filter, and the matching spends by date. Open it from the chart
+  icon, or tap a category on the dashboard.
 - **Quick entry.** Amount, date (spends added late count in the month of their date), one
   category, how you paid (Bank, Credit card, Cash, or your own), and an optional note.
 - **Add from the notification shade.** An ongoing notification has a reply field. Type `450`,

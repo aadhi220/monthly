@@ -52,10 +52,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Money
+import app.monthly.R
+import app.monthly.domain.DateSpan
 import app.monthly.domain.MonthSummary
 import app.monthly.domain.Period
 import app.monthly.domain.PeriodSummary
@@ -76,7 +79,7 @@ fun YearMonth.label(short: Boolean = false): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> Unit, onEdit: (ExpenseEntity) -> Unit) {
+fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> Unit, onEdit: (ExpenseEntity) -> Unit, onAnalysis: () -> Unit) {
     val period by vm.period.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     val previous = when (period.span) {
@@ -99,7 +102,12 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> 
                             }
                         }
                     },
-                    actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") } },
+                    actions = {
+                        IconButton(onClick = { vm.openAnalysis(DateSpan(period.start, period.end)); onAnalysis() }) {
+                            Icon(painterResource(R.drawable.ic_analysis), "Analysis")
+                        }
+                        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings") }
+                    },
                 )
                 SpanSwitch(period.span, vm::showSpan)
             } }
@@ -114,7 +122,9 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> 
         },
     ) { pad ->
         val padding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = 96.dp)
-        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit) else PeriodView(vm, padding, today, onEdit)
+        // Tapping a category opens Analysis on the period in view, filtered to that category.
+        val onCategory: (Long) -> Unit = { id -> vm.openAnalysis(DateSpan(period.start, period.end), id); onAnalysis() }
+        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit, onCategory) else PeriodView(vm, padding, today, onEdit, onCategory)
     }
 }
 
@@ -136,7 +146,7 @@ private fun SpanSwitch(selected: Span, onSelect: (Span) -> Unit) {
 
 /** The month: what's left of the budget, per day, charts, spends and past months. */
 @Composable
-private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit) {
+private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit, onCategory: (Long) -> Unit) {
     val month by vm.month.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val expenses by vm.expenses.collectAsStateWithLifecycle()
@@ -167,8 +177,8 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
         item { Hero(s, today) }
         if (s.byCategory.isNotEmpty()) {
             item {
-                Section("By category") {
-                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) })
+                Section("By category · tap one for details") {
+                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) }, onCategory)
                 }
             }
             item {
@@ -199,7 +209,7 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
 
 /** A day or a week: only what was spent. The budget belongs to the month view. */
 @Composable
-private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit) {
+private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit, onCategory: (Long) -> Unit) {
     val period by vm.period.collectAsStateWithLifecycle()
     val summary by vm.periodSummary.collectAsStateWithLifecycle()
     val expenses by vm.expenses.collectAsStateWithLifecycle()
@@ -216,8 +226,8 @@ private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDa
         }
         if (s.byCategory.isNotEmpty()) {
             item {
-                Section("By category") {
-                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) })
+                Section("By category · tap one for details") {
+                    CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) }, onCategory)
                 }
             }
             item {
@@ -355,7 +365,7 @@ private fun Hero(s: MonthSummary, today: LocalDate) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -365,7 +375,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun CategoryDonut(spent: Long, shares: List<Share>, names: Map<Long, String>, colors: Map<Long, Color>) {
+private fun CategoryDonut(spent: Long, shares: List<Share>, names: Map<Long, String>, colors: Map<Long, Color>, onCategory: (Long) -> Unit) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
@@ -392,7 +402,10 @@ private fun CategoryDonut(spent: Long, shares: List<Share>, names: Map<Long, Str
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             shares.forEach { share ->
                 val pct = (100.0 * share.amountPaise / spent.coerceAtLeast(1)).toInt()
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(6.dp)).clickable { onCategory(share.id) }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     ColorDot(colors[share.id] ?: Color.Gray)
                     Spacer(Modifier.width(8.dp))
                     Text(names[share.id] ?: "?", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -421,7 +434,7 @@ private fun ShareRow(name: String, amount: Long, total: Long, color: Color) {
 }
 
 @Composable
-private fun SpendRow(e: ExpenseEntity, category: String, color: String?, account: String, today: LocalDate, onClick: () -> Unit) {
+internal fun SpendRow(e: ExpenseEntity, category: String, color: String?, account: String, today: LocalDate, showDate: Boolean = true, onClick: () -> Unit) {
     val date = Instant.ofEpochMilli(e.at).atZone(ZoneId.systemDefault()).toLocalDate()
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         ColorDot(color?.let(::hexColor) ?: Color.Gray)
@@ -429,7 +442,7 @@ private fun SpendRow(e: ExpenseEntity, category: String, color: String?, account
         Column(Modifier.weight(1f)) {
             Text(category, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(dayLabel(date, today), account, e.note.takeIf { it.isNotBlank() }).joinToString(" · "),
+                listOfNotNull(dayLabel(date, today).takeIf { showDate }, account, e.note.takeIf { it.isNotBlank() }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
