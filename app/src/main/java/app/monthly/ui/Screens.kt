@@ -56,6 +56,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.monthly.data.ExpenseEntity
+import app.monthly.data.PersonEntity
+import app.monthly.data.PotEntity
+import app.monthly.domain.Owed
 import app.monthly.domain.Money
 import app.monthly.R
 import app.monthly.domain.DateSpan
@@ -79,7 +82,14 @@ fun YearMonth.label(short: Boolean = false): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> Unit, onEdit: (ExpenseEntity) -> Unit, onAnalysis: () -> Unit) {
+fun Dashboard(
+    vm: MainViewModel,
+    onSettings: () -> Unit,
+    onAdd: (LocalDate?) -> Unit,
+    onEdit: (ExpenseEntity) -> Unit,
+    onAnalysis: () -> Unit,
+    onOwed: () -> Unit,
+) {
     val period by vm.period.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     val previous = when (period.span) {
@@ -124,7 +134,8 @@ fun Dashboard(vm: MainViewModel, onSettings: () -> Unit, onAdd: (LocalDate?) -> 
         val padding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = 96.dp)
         // Tapping a category opens Analysis on the period in view, filtered to that category.
         val onCategory: (Long) -> Unit = { id -> vm.openAnalysis(DateSpan(period.start, period.end), id); onAnalysis() }
-        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit, onCategory) else PeriodView(vm, padding, today, onEdit, onCategory)
+        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit, onCategory, onOwed)
+        else PeriodView(vm, padding, today, onEdit, onCategory, onOwed)
     }
 }
 
@@ -146,7 +157,14 @@ private fun SpanSwitch(selected: Span, onSelect: (Span) -> Unit) {
 
 /** The month: what's left of the budget, per day, charts, spends and past months. */
 @Composable
-private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit, onCategory: (Long) -> Unit) {
+private fun MonthView(
+    vm: MainViewModel,
+    padding: PaddingValues,
+    today: LocalDate,
+    onEdit: (ExpenseEntity) -> Unit,
+    onCategory: (Long) -> Unit,
+    onOwed: () -> Unit,
+) {
     val month by vm.month.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val expenses by vm.expenses.collectAsStateWithLifecycle()
@@ -155,8 +173,13 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
     val history by vm.history.collectAsStateWithLifecycle()
     val savingsDone by vm.savingsDone.collectAsStateWithLifecycle()
     val update by vm.updates.available.collectAsStateWithLifecycle()
+    val owed by vm.owed.collectAsStateWithLifecycle()
+    val people by vm.people.collectAsStateWithLifecycle()
+    val pots by vm.pots.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
     val accById = accounts.associateBy { it.id }
+    val personById = people.associateBy { it.id }
+    val potById = pots.associateBy { it.id }
     val current = YearMonth.from(today)
     val s = summary?.takeIf { it.month == month } ?: return
 
@@ -175,16 +198,30 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
             item { Notice("Last day: what's left (${Money.format(s.leftPaise)}) goes to Savings tomorrow.", null, false) {} }
         }
         item { Hero(s, today) }
+        owedItem(Owed.total(owed), onOwed)
         if (s.byCategory.isNotEmpty()) {
             item {
                 Section("By category · tap one for details") {
                     CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) }, onCategory)
                 }
             }
+        }
+        if (s.byPot.isNotEmpty() || s.forOthersPaise > 0) {
             item {
-                Section("Paid with") {
+                Section("Outside budget") {
+                    val total = s.byPot.sumOf { it.amountPaise } + s.forOthersPaise
+                    s.byPot.forEach { share ->
+                        ShareRow("From ${potById[share.id]?.name ?: "?"}", share.amountPaise, total, MaterialTheme.colorScheme.tertiary)
+                    }
+                    if (s.forOthersPaise > 0) ShareRow("Spent for others", s.forOthersPaise, total, MaterialTheme.colorScheme.tertiary)
+                }
+            }
+        }
+        if (s.byAccount.isNotEmpty()) {
+            item {
+                Section("Paid with · full amounts") {
                     s.byAccount.forEach { share ->
-                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.spentPaise, MaterialTheme.colorScheme.primary)
+                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.paidPaise, MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -193,7 +230,10 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
             Section(if (expenses.isEmpty()) "No spends yet" else "Spends") {
                 expenses.forEachIndexed { i, e ->
                     if (i > 0) HorizontalDivider()
-                    SpendRow(e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today) { onEdit(e) }
+                    SpendRow(
+                        e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today,
+                        extra = spendExtra(e, personById, potById),
+                    ) { onEdit(e) }
                 }
             }
         }
@@ -209,18 +249,31 @@ private fun MonthView(vm: MainViewModel, padding: PaddingValues, today: LocalDat
 
 /** A day or a week: only what was spent. The budget belongs to the month view. */
 @Composable
-private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDate, onEdit: (ExpenseEntity) -> Unit, onCategory: (Long) -> Unit) {
+private fun PeriodView(
+    vm: MainViewModel,
+    padding: PaddingValues,
+    today: LocalDate,
+    onEdit: (ExpenseEntity) -> Unit,
+    onCategory: (Long) -> Unit,
+    onOwed: () -> Unit,
+) {
     val period by vm.period.collectAsStateWithLifecycle()
     val summary by vm.periodSummary.collectAsStateWithLifecycle()
     val expenses by vm.expenses.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val owed by vm.owed.collectAsStateWithLifecycle()
+    val people by vm.people.collectAsStateWithLifecycle()
+    val pots by vm.pots.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
     val accById = accounts.associateBy { it.id }
+    val personById = people.associateBy { it.id }
+    val potById = pots.associateBy { it.id }
     val s = summary?.takeIf { it.period == period } ?: return
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SpentHero(s, today) }
+        owedItem(Owed.total(owed), onOwed)
         if (period.span == Span.WEEK) {
             item { Section("Each day") { WeekBars(s, today, onDay = vm::showDay) } }
         }
@@ -230,10 +283,14 @@ private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDa
                     CategoryDonut(s.spentPaise, s.byCategory, catById.mapValues { it.value.name }, catById.mapValues { hexColor(it.value.color) }, onCategory)
                 }
             }
+        }
+        // Spends for others or from a pot don't count above, but are still listed.
+        if (expenses.isNotEmpty()) {
             item {
-                Section("Paid with") {
+                Section("Paid with · full amounts") {
+                    val paid = s.byAccount.sumOf { it.amountPaise }
                     s.byAccount.forEach { share ->
-                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.spentPaise, MaterialTheme.colorScheme.primary)
+                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, paid, MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -241,7 +298,10 @@ private fun PeriodView(vm: MainViewModel, padding: PaddingValues, today: LocalDa
                 Section("Spends") {
                     expenses.forEachIndexed { i, e ->
                         if (i > 0) HorizontalDivider()
-                        SpendRow(e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today) { onEdit(e) }
+                        SpendRow(
+                            e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today,
+                            extra = spendExtra(e, personById, potById),
+                        ) { onEdit(e) }
                     }
                 }
             }
@@ -434,7 +494,17 @@ private fun ShareRow(name: String, amount: Long, total: Long, color: Color) {
 }
 
 @Composable
-internal fun SpendRow(e: ExpenseEntity, category: String, color: String?, account: String, today: LocalDate, showDate: Boolean = true, onClick: () -> Unit) {
+internal fun SpendRow(
+    e: ExpenseEntity,
+    category: String,
+    color: String?,
+    account: String,
+    today: LocalDate,
+    showDate: Boolean = true,
+    /** Who it was for or which pot paid, from [spendExtra]. */
+    extra: String? = null,
+    onClick: () -> Unit,
+) {
     val date = Instant.ofEpochMilli(e.at).atZone(ZoneId.systemDefault()).toLocalDate()
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         ColorDot(color?.let(::hexColor) ?: Color.Gray)
@@ -442,7 +512,7 @@ internal fun SpendRow(e: ExpenseEntity, category: String, color: String?, accoun
         Column(Modifier.weight(1f)) {
             Text(category, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(dayLabel(date, today).takeIf { showDate }, account, e.note.takeIf { it.isNotBlank() }).joinToString(" · "),
+                listOfNotNull(dayLabel(date, today).takeIf { showDate }, account, extra, e.note.takeIf { it.isNotBlank() }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -450,6 +520,33 @@ internal fun SpendRow(e: ExpenseEntity, category: String, color: String?, accoun
             )
         }
         Text(Money.format(e.amountPaise), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** "for Sam", "split with Sam (₹200 theirs)", "from Wifi", or null for my own budget spend. */
+internal fun spendExtra(e: ExpenseEntity, people: Map<Long, PersonEntity>, pots: Map<Long, PotEntity>): String? {
+    val who = e.personId?.let { id ->
+        val name = people[id]?.name ?: "?"
+        if (e.owedPaise >= e.amountPaise) "for $name" else "split with $name (${Money.format(e.owedPaise)} theirs)"
+    }
+    val pot = e.potId?.let { "from ${pots[it]?.name ?: "?"}" }
+    return listOfNotNull(who, pot).joinToString(" · ").ifEmpty { null }
+}
+
+/** "Owed to you ₹X" on the dashboard; opens the Owed screen. Hidden at zero. */
+private fun androidx.compose.foundation.lazy.LazyListScope.owedItem(total: Long, onClick: () -> Unit) {
+    if (total <= 0) return
+    item {
+        Card(
+            onClick = onClick,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Owed to you", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(Money.format(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
     }
 }
 

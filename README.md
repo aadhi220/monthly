@@ -13,8 +13,15 @@ There are no bank links, no SMS reading and no accounts. Your data stays on your
 - **Day, Week and Month views.** Switch at the top. Day and Week show only what you spent
   (with categories and how you paid); Week adds a bar for each day, Monday to Sunday. Tap a bar
   to open that day. The budget and what's left stay in the Month view.
-- **Analysis.** Filter by period (a month, the last few months, or any dates), by category and by
-  how you paid. See the total, its share of the month's budget, a bar per category (tap to filter),
+- **Spends for other people.** Mark a spend as for someone else, or split it and enter their
+  share. Only your part counts against the budget. "Owed to you" on the dashboard lists who
+  owes what; add repayments, or write off a small remainder.
+- **Savings pots.** Bills paid from a separate pot (say, for wifi and mobile) are marked with
+  that pot and stay out of the monthly budget. The Month view lists them under "Outside budget".
+  How you paid still shows full amounts, so it matches the card or bank statement.
+- **Analysis.** Filter by period (a month, the last few months, or any dates), by category, by
+  how you paid, by who it was for and by budget or pot. See the total, how much of it counts
+  against the month's budget, a bar per category (tap to filter),
   a 6-month trend for the same filter, and the matching spends by date. Open it from the chart
   icon, or tap a category on the dashboard.
 - **Quick entry.** Amount, date (spends added late count in the month of their date), one
@@ -59,8 +66,8 @@ folder; point elsewhere with `-Pmonthly.signing=<path>` or the `MONTHLY_SIGNING`
 
 | Path (under `app/src/main/java/app/monthly/`) | What |
 |---|---|
-| `domain/` | Plain Kotlin, unit tested: money in paise with Indian digit grouping, budgets, month totals, the notification text parser, version comparison. |
-| `data/` | Room database, repository, starting categories and accounts, JSON backup. |
+| `domain/` | Plain Kotlin, unit tested: money in paise with Indian digit grouping, budgets, month totals (what counts against the budget, what is outside it), what people owe, the notification text parser, version comparison. |
+| `data/` | Room database (spends, categories, accounts, people, pots, repayments), repository, starting categories and accounts, JSON backup. |
 | `ui/` | Jetpack Compose screens (Material 3, light and dark). |
 | `notify/` | Notifications, the reminder and month alarms, the Quick Settings tile. |
 | `widget/` | Glance home screen widget. |

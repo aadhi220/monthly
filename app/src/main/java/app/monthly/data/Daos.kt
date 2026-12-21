@@ -65,6 +65,59 @@ interface ExpenseDao {
 
     @Query("DELETE FROM expenses WHERE id = :id")
     suspend fun delete(id: Long)
+
+    /** Every spend made (partly) for someone else, newest first. */
+    @Query("SELECT * FROM expenses WHERE person_id IS NOT NULL ORDER BY at DESC")
+    fun observeForOthers(): Flow<List<ExpenseEntity>>
+}
+
+/** People and pots: short named lists, archived rather than deleted. */
+@Dao
+interface PersonDao {
+    @Query("SELECT * FROM people ORDER BY archived, sort_order, id")
+    fun observe(): Flow<List<PersonEntity>>
+
+    @Query("SELECT * FROM people WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun byName(name: String): PersonEntity?
+
+    @Query("SELECT COALESCE(MAX(sort_order), 0) FROM people")
+    suspend fun maxOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: PersonEntity): Long
+
+    @Update
+    suspend fun update(row: PersonEntity)
+}
+
+@Dao
+interface PotDao {
+    @Query("SELECT * FROM pots ORDER BY archived, sort_order, id")
+    fun observe(): Flow<List<PotEntity>>
+
+    @Query("SELECT * FROM pots WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun byName(name: String): PotEntity?
+
+    @Query("SELECT COALESCE(MAX(sort_order), 0) FROM pots")
+    suspend fun maxOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: PotEntity): Long
+
+    @Update
+    suspend fun update(row: PotEntity)
+}
+
+@Dao
+interface RepaymentDao {
+    @Query("SELECT * FROM repayments ORDER BY at DESC")
+    fun observe(): Flow<List<RepaymentEntity>>
+
+    @Insert
+    suspend fun insert(row: RepaymentEntity): Long
+
+    @Query("DELETE FROM repayments WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao

@@ -5,7 +5,28 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-data class ExpenseAmount(val amountPaise: Long, val atMillis: Long, val categoryId: Long, val accountId: Long)
+/**
+ * One spend as the maths sees it. [owedPaise] is the part someone else owes back (the whole
+ * amount when it was for someone else). A spend with a [potId] was paid from a savings pot.
+ */
+data class ExpenseAmount(
+    val amountPaise: Long,
+    val atMillis: Long,
+    val categoryId: Long,
+    val accountId: Long,
+    val owedPaise: Long = 0,
+    val potId: Long? = null,
+    val personId: Long? = null,
+) {
+    /** My own part: the amount less what someone else owes back. */
+    val minePaise: Long get() = (amountPaise - owedPaise).coerceAtLeast(0)
+
+    /** What counts against the monthly budget: my own part, and nothing when a pot paid for it. */
+    val budgetPaise: Long get() = if (potId != null) 0 else minePaise
+
+    /** Paid with money that isn't the monthly budget's: a pot, or the part spent for someone else. */
+    val outsidePaise: Long get() = amountPaise - budgetPaise
+}
 
 /** Spent in one category or one account. */
 data class Share(val id: Long, val amountPaise: Long)
@@ -14,9 +35,17 @@ data class MonthSummary(
     val month: YearMonth,
     val budgetPaise: Long,
     val spentPaise: Long,
+    /** Budget spends per category, largest first. */
     val byCategory: List<Share>,
+    /** Full amounts per paid-with account (what the card or bank shows), largest first. */
     val byAccount: List<Share>,
+    /** Full amounts paid from each pot this month, largest first. Outside the budget. */
+    val byPot: List<Share> = emptyList(),
+    /** Parts spent for other people this month (not from a pot). Outside the budget. */
+    val forOthersPaise: Long = 0,
 ) {
+    /** Everything paid this month, inside the budget or not. */
+    val paidPaise: Long get() = byAccount.sumOf { it.amountPaise }
     /** Negative when over budget. */
     val leftPaise: Long get() = budgetPaise - spentPaise
     val isOver: Boolean get() = spentPaise > budgetPaise
@@ -47,15 +76,31 @@ object MonthTotals {
 
     fun monthOf(atMillis: Long, zone: ZoneId): YearMonth = YearMonth.from(Instant.ofEpochMilli(atMillis).atZone(zone))
 
-    /** Totals for [month]. Expenses outside the month are left out. Shares are largest first. */
+    /**
+     * Totals for [month]. Expenses outside the month are left out. Spent and the category
+     * shares count only what is against the budget; paid-with shares count full amounts.
+     */
     fun compute(month: YearMonth, budgetPaise: Long, expenses: List<ExpenseAmount>, zone: ZoneId): MonthSummary {
         val (start, end) = bounds(month, zone)
         val inMonth = expenses.filter { it.atMillis in start until end }
-        fun shares(key: (ExpenseAmount) -> Long) = inMonth.groupBy(key)
-            .map { (id, list) -> Share(id, list.sumOf { it.amountPaise }) }
-            .sortedByDescending { it.amountPaise }
-        return MonthSummary(month, budgetPaise, inMonth.sumOf { it.amountPaise }, shares { it.categoryId }, shares { it.accountId })
+        val potSpends = inMonth.filter { it.potId != null }
+        return MonthSummary(
+            month,
+            budgetPaise,
+            inMonth.sumOf { it.budgetPaise },
+            shares(inMonth, { it.categoryId }, { it.budgetPaise }),
+            shares(inMonth, { it.accountId }, { it.amountPaise }),
+            shares(potSpends, { it.potId!! }, { it.amountPaise }),
+            inMonth.filter { it.potId == null }.sumOf { it.owedPaise },
+        )
     }
+
+    /** Sums [amount] per [key], drops zero totals, largest first. */
+    fun shares(list: List<ExpenseAmount>, key: (ExpenseAmount) -> Long, amount: (ExpenseAmount) -> Long): List<Share> =
+        list.groupBy(key)
+            .map { (id, l) -> Share(id, l.sumOf(amount)) }
+            .filter { it.amountPaise > 0 }
+            .sortedByDescending { it.amountPaise }
 
     /** Summaries for the [count] months ending with [last], newest first. */
     fun history(last: YearMonth, count: Int, budgets: List<BudgetEntry>, expenses: List<ExpenseAmount>, zone: ZoneId): List<MonthSummary> =
@@ -67,7 +112,7 @@ object MonthTotals {
     fun spentOn(day: LocalDate, expenses: List<ExpenseAmount>, zone: ZoneId): Long {
         val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return expenses.filter { it.atMillis in start until end }.sumOf { it.amountPaise }
+        return expenses.filter { it.atMillis in start until end }.sumOf { it.budgetPaise }
     }
 
     /**

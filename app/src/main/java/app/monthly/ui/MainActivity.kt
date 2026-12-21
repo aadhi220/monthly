@@ -59,6 +59,7 @@ private fun MainContent() {
     val vm: MainViewModel = viewModel { MainViewModel(context.app.repo) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var analysis by rememberSaveable { mutableStateOf(false) }
+    var owed by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
 
     val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -87,6 +88,10 @@ private fun MainContent() {
             BackHandler { settings = false }
             SettingsScreen(vm, onBack = { settings = false })
         }
+        owed -> {
+            BackHandler { owed = false }
+            OwedScreen(vm, onBack = { owed = false }, onEdit = { sheet = Sheet.Edit(it) })
+        }
         analysis -> {
             BackHandler { analysis = false }
             AnalysisScreen(vm, onBack = { analysis = false }, onEdit = { sheet = Sheet.Edit(it) })
@@ -97,12 +102,15 @@ private fun MainContent() {
             onAdd = { sheet = Sheet.Add(it) },
             onEdit = { sheet = Sheet.Edit(it) },
             onAnalysis = { analysis = true },
+            onOwed = { owed = true },
         )
     }
 
     sheet?.let { s ->
         val categories by vm.categories.collectAsStateWithLifecycle()
         val accounts by vm.accounts.collectAsStateWithLifecycle()
+        val people by vm.people.collectAsStateWithLifecycle()
+        val pots by vm.pots.collectAsStateWithLifecycle()
         val prefs = vm.repo.settings
         ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             when (s) {
@@ -111,6 +119,8 @@ private fun MainContent() {
                     onSave = { vm.save(it); sheet = null },
                     onAddCategory = { vm.repo.addCategory(it) },
                     initialDate = s.date,
+                    people = people, pots = pots,
+                    onAddPerson = { vm.repo.addPerson(it) }, onAddPot = { vm.repo.addPot(it) },
                 )
                 is Sheet.Edit -> SpendForm(
                     categories, accounts, s.expense.categoryId, s.expense.accountId,
@@ -118,6 +128,8 @@ private fun MainContent() {
                     onSave = { vm.save(it); sheet = null },
                     onAddCategory = { vm.repo.addCategory(it) },
                     onDelete = { vm.delete(s.expense.id); sheet = null },
+                    people = people, pots = pots,
+                    onAddPerson = { vm.repo.addPerson(it) }, onAddPot = { vm.repo.addPot(it) },
                 )
             }
         }

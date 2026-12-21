@@ -12,6 +12,9 @@ import app.monthly.domain.ExpenseAmount
 import app.monthly.domain.MonthSummary
 import app.monthly.domain.MonthTotals
 import app.monthly.domain.Named
+import app.monthly.domain.Owed
+import app.monthly.domain.PersonOwed
+import app.monthly.domain.RepaymentAmount
 import app.monthly.domain.Period
 import app.monthly.domain.PeriodSummary
 import app.monthly.domain.PeriodTotals
@@ -31,6 +34,16 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
     val categories: Flow<List<CategoryEntity>> = db.categories().observe()
     val accounts: Flow<List<AccountEntity>> = db.accounts().observe()
     val budgets: Flow<List<BudgetEntity>> = db.budgets().observe()
+    val people: Flow<List<PersonEntity>> = db.people().observe()
+    val pots: Flow<List<PotEntity>> = db.pots().observe()
+    val repayments: Flow<List<RepaymentEntity>> = db.repayments().observe()
+    /** Spends made (partly) for someone else, newest first. */
+    val spendsForOthers: Flow<List<ExpenseEntity>> = db.expenses().observeForOthers()
+
+    /** What each person still owes, most first. */
+    val owed: Flow<List<PersonOwed>> = combine(spendsForOthers, repayments) { e, r ->
+        Owed.compute(e.map { it.amount() }, r.map { RepaymentAmount(it.personId, it.amountPaise, it.writeOff) })
+    }
 
     fun month(month: YearMonth): Flow<MonthSummary> {
         val (start, end) = MonthTotals.bounds(month, zone)
@@ -120,7 +133,8 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
     }
 
     suspend fun saveExpense(e: ExpenseEntity): Long {
-        val row = e.copy(note = e.note.trim())
+        // Nobody to owe it means nothing is owed; never more than the amount.
+        val row = e.copy(note = e.note.trim(), owedPaise = if (e.personId == null) 0 else e.owedPaise.coerceIn(0, e.amountPaise))
         val id = if (row.id == 0L) db.expenses().insert(row) else row.id.also { db.expenses().update(row) }
         changed()
         return id
@@ -130,6 +144,56 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
         db.expenses().delete(id)
         changed()
     }
+
+    /** Adds a repayment from [personId], or a write-off of what is left. */
+    suspend fun addRepayment(personId: Long, amountPaise: Long, note: String = "", writeOff: Boolean = false) {
+        if (amountPaise <= 0) return
+        db.repayments().insert(RepaymentEntity(personId = personId, amountPaise = amountPaise, at = System.currentTimeMillis(), note = note.trim(), writeOff = writeOff))
+        changed()
+    }
+
+    suspend fun deleteRepayment(id: Long) {
+        db.repayments().delete(id)
+        changed()
+    }
+
+    /** Adds a person (or finds one by name, any case, and unarchives it). Null for a blank name. */
+    suspend fun addPerson(name: String): Long? {
+        val clean = cleanName(name) ?: return null
+        val existing = db.people().byName(clean)
+        val id = when {
+            existing == null -> db.people().insert(PersonEntity(name = clean, sortOrder = db.people().maxOrder() + 1))
+            existing.archived -> existing.id.also { db.people().update(existing.copy(archived = false)) }
+            else -> existing.id
+        }
+        changed()
+        return id
+    }
+
+    suspend fun updatePerson(p: PersonEntity) {
+        db.people().update(p.copy(name = p.name.trim()))
+        changed()
+    }
+
+    /** Adds a pot (or finds one by name, any case, and unarchives it). Null for a blank name. */
+    suspend fun addPot(name: String): Long? {
+        val clean = cleanName(name) ?: return null
+        val existing = db.pots().byName(clean)
+        val id = when {
+            existing == null -> db.pots().insert(PotEntity(name = clean, sortOrder = db.pots().maxOrder() + 1))
+            existing.archived -> existing.id.also { db.pots().update(existing.copy(archived = false)) }
+            else -> existing.id
+        }
+        changed()
+        return id
+    }
+
+    suspend fun updatePot(p: PotEntity) {
+        db.pots().update(p.copy(name = p.name.trim()))
+        changed()
+    }
+
+    private fun cleanName(name: String): String? = name.trim().replace(Regex("\\s+"), " ").takeIf { it.isNotEmpty() }
 
     /** Sets the budget from [month] on. Earlier months keep theirs. */
     suspend fun setBudget(month: YearMonth, amountPaise: Long) {
@@ -220,7 +284,7 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
     }
 
     private fun List<BudgetEntity>.entries() = map { BudgetEntry(YearMonth.parse(it.fromMonth), it.amountPaise) }
-    private fun ExpenseEntity.amount() = ExpenseAmount(amountPaise, at, categoryId, accountId)
+    private fun ExpenseEntity.amount() = ExpenseAmount(amountPaise, at, categoryId, accountId, owedPaise, potId, personId)
 }
 
 data class QuickLists(val categories: List<Named>, val accounts: List<Named>, val defaultCategoryId: Long, val defaultAccountId: Long)

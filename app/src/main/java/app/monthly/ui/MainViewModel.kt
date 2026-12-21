@@ -6,6 +6,10 @@ import androidx.lifecycle.viewModelScope
 import app.monthly.data.AccountEntity
 import app.monthly.data.CategoryEntity
 import app.monthly.data.ExpenseEntity
+import app.monthly.data.PersonEntity
+import app.monthly.data.PotEntity
+import app.monthly.data.RepaymentEntity
+import app.monthly.domain.PersonOwed
 import app.monthly.data.Repository
 import app.monthly.domain.AnalysisFilter
 import app.monthly.domain.AnalysisResult
@@ -42,6 +46,12 @@ class MainViewModel(val repo: Repository) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, period.value.month)
     val categories: StateFlow<List<CategoryEntity>> = repo.categories.state(emptyList())
     val accounts: StateFlow<List<AccountEntity>> = repo.accounts.state(emptyList())
+    val people: StateFlow<List<PersonEntity>> = repo.people.state(emptyList())
+    val pots: StateFlow<List<PotEntity>> = repo.pots.state(emptyList())
+    /** What each person still owes, most first. */
+    val owed: StateFlow<List<PersonOwed>> = repo.owed.state(emptyList())
+    val spendsForOthers: StateFlow<List<ExpenseEntity>> = repo.spendsForOthers.state(emptyList())
+    val repayments: StateFlow<List<RepaymentEntity>> = repo.repayments.state(emptyList())
     val summary: StateFlow<MonthSummary?> = month.flatMapLatest { repo.month(it) }.state(null)
     /** Spends in the period on screen (day, week or month). */
     val expenses: StateFlow<List<ExpenseEntity>> = period.flatMapLatest { repo.periodExpenses(it) }.state(emptyList())
@@ -100,6 +110,14 @@ class MainViewModel(val repo: Repository) : ViewModel() {
     fun addCategory(name: String) = viewModelScope.launch { repo.addCategory(name) }
     fun updateCategory(c: CategoryEntity) = viewModelScope.launch { repo.updateCategory(c) }
     fun moveCategory(id: Long, delta: Int) = viewModelScope.launch { repo.moveCategory(id, delta) }
+    fun addRepayment(personId: Long, paise: Long, writeOff: Boolean = false) =
+        viewModelScope.launch { repo.addRepayment(personId, paise, writeOff = writeOff) }
+    fun deleteRepayment(id: Long) = viewModelScope.launch { repo.deleteRepayment(id) }
+    fun addPerson(name: String) = viewModelScope.launch { repo.addPerson(name) }
+    fun updatePerson(p: PersonEntity) = viewModelScope.launch { repo.updatePerson(p) }
+    fun addPot(name: String) = viewModelScope.launch { repo.addPot(name) }
+    fun updatePot(p: PotEntity) = viewModelScope.launch { repo.updatePot(p) }
+
     fun addAccount(name: String) = viewModelScope.launch { repo.addAccount(name) }
     fun updateAccount(a: AccountEntity) = viewModelScope.launch { repo.updateAccount(a) }
     fun moveAccount(id: Long, delta: Int) = viewModelScope.launch { repo.moveAccount(id, delta) }

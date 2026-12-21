@@ -11,6 +11,9 @@ data class BackupData(
     val accounts: List<AccountEntity>,
     val expenses: List<ExpenseEntity>,
     val legacy: LegacyData,
+    val people: List<PersonEntity> = emptyList(),
+    val pots: List<PotEntity> = emptyList(),
+    val repayments: List<RepaymentEntity> = emptyList(),
 )
 
 /** The version 1 card tables, kept as they were. */
@@ -23,22 +26,29 @@ data class LegacyData(
 
 /**
  * JSON backup. Version 2: {"app":"monthly","version":2,"budgets","categories","accounts",
- * "expenses","legacy":{cards,tags,spends}}. Version 1 files (cards only) import into the
- * legacy tables. Import replaces everything in the app.
+ * "expenses","people","pots","repayments","legacy":{cards,tags,spends}}. People, pots,
+ * repayments and the spend fields personId, owedPaise and potId came later and are optional,
+ * so older version 2 files still import. Version 1 files (cards only) import into the legacy
+ * tables. Import replaces everything in the app.
  */
 object Backup {
     const val VERSION = 2
 
     suspend fun read(db: AppDatabase): BackupData = db.backup().run {
-        BackupData(budgets(), categories(), accounts(), expenses(), LegacyData(cards(), tags(), spends(), spendTags()))
+        BackupData(
+            budgets(), categories(), accounts(), expenses(), LegacyData(cards(), tags(), spends(), spendTags()),
+            people(), pots(), repayments(),
+        )
     }
 
     suspend fun replaceAll(db: AppDatabase, d: BackupData) {
         db.withWriteTransaction {
             db.backup().run {
                 clearExpenses(); clearBudgets(); clearCategories(); clearAccounts()
+                clearRepayments(); clearPeople(); clearPots()
                 clearSpendTags(); clearSpends(); clearTags(); clearCards()
-                insertBudgets(d.budgets); insertCategories(d.categories); insertAccounts(d.accounts); insertExpenses(d.expenses)
+                insertBudgets(d.budgets); insertCategories(d.categories); insertAccounts(d.accounts)
+                insertPeople(d.people); insertPots(d.pots); insertExpenses(d.expenses); insertRepayments(d.repayments)
                 insertCards(d.legacy.cards); insertTags(d.legacy.tags); insertSpends(d.legacy.spends); insertSpendTags(d.legacy.spendTags)
             }
         }
@@ -69,9 +79,21 @@ object Backup {
             .put("accounts", JSONArray(d.accounts.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("sortOrder", it.sortOrder).put("archived", it.archived)
             }))
+            .put("people", JSONArray(d.people.map {
+                JSONObject().put("id", it.id).put("name", it.name).put("sortOrder", it.sortOrder).put("archived", it.archived)
+            }))
+            .put("pots", JSONArray(d.pots.map {
+                JSONObject().put("id", it.id).put("name", it.name).put("sortOrder", it.sortOrder).put("archived", it.archived)
+            }))
             .put("expenses", JSONArray(d.expenses.map {
                 JSONObject().put("id", it.id).put("amountPaise", it.amountPaise).put("at", it.at)
                     .put("categoryId", it.categoryId).put("accountId", it.accountId).put("note", it.note)
+                    .put("personId", it.personId ?: JSONObject.NULL).put("owedPaise", it.owedPaise)
+                    .put("potId", it.potId ?: JSONObject.NULL)
+            }))
+            .put("repayments", JSONArray(d.repayments.map {
+                JSONObject().put("id", it.id).put("personId", it.personId).put("amountPaise", it.amountPaise)
+                    .put("at", it.at).put("note", it.note).put("writeOff", it.writeOff)
             }))
             .put("legacy", legacy)
             .toString(2)
@@ -93,14 +115,34 @@ object Backup {
         val accounts = root.getJSONArray("accounts").objects().map {
             AccountEntity(it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"))
         }
+        val people = root.optJSONArray("people")?.objects().orEmpty().map {
+            PersonEntity(it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"))
+        }
+        val pots = root.optJSONArray("pots")?.objects().orEmpty().map {
+            PotEntity(it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"))
+        }
         val expenses = root.getJSONArray("expenses").objects().map {
-            ExpenseEntity(it.getLong("id"), it.getLong("amountPaise"), it.getLong("at"), it.getLong("categoryId"), it.getLong("accountId"), it.optString("note"))
+            ExpenseEntity(
+                it.getLong("id"), it.getLong("amountPaise"), it.getLong("at"), it.getLong("categoryId"), it.getLong("accountId"), it.optString("note"),
+                personId = it.optLongOrNull("personId"),
+                owedPaise = it.optLong("owedPaise", 0),
+                potId = it.optLongOrNull("potId"),
+            )
+        }
+        val repayments = root.optJSONArray("repayments")?.objects().orEmpty().map {
+            RepaymentEntity(it.getLong("id"), it.getLong("personId"), it.getLong("amountPaise"), it.getLong("at"), it.optString("note"), it.optBoolean("writeOff"))
         }
         val catIds = categories.mapTo(HashSet()) { it.id }
         val accIds = accounts.mapTo(HashSet()) { it.id }
+        val personIds = people.mapTo(HashSet()) { it.id }
+        val potIds = pots.mapTo(HashSet()) { it.id }
         require(expenses.all { it.categoryId in catIds }) { "A spend points at a missing category" }
         require(expenses.all { it.accountId in accIds }) { "A spend points at a missing account" }
-        return BackupData(budgets, categories, accounts, expenses, legacy)
+        require(expenses.all { it.personId == null || it.personId in personIds }) { "A spend points at a missing person" }
+        require(expenses.all { it.potId == null || it.potId in potIds }) { "A spend points at a missing pot" }
+        require(expenses.all { it.owedPaise in 0..it.amountPaise && (it.owedPaise == 0L || it.personId != null) }) { "A spend has a wrong owed amount" }
+        require(repayments.all { it.personId in personIds }) { "A repayment points at a missing person" }
+        return BackupData(budgets, categories, accounts, expenses, legacy, people, pots, repayments)
     }
 
     private fun parseLegacy(o: JSONObject): LegacyData {
@@ -126,6 +168,8 @@ object Backup {
         require(links.all { it.tagId in tagIds }) { "An old spend points at a missing tag" }
         return LegacyData(cards, tags, spends, links.distinct())
     }
+
+    private fun JSONObject.optLongOrNull(key: String): Long? = if (has(key) && !isNull(key)) getLong(key) else null
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 }

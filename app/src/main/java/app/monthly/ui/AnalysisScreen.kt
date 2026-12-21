@@ -63,6 +63,7 @@ import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Analysis
 import app.monthly.domain.AnalysisFilter
 import app.monthly.domain.DateSpan
+import app.monthly.domain.ForWhom
 import app.monthly.domain.Money
 import java.time.Instant
 import java.time.LocalDate
@@ -73,8 +74,9 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * Spending for any filter: a date span (month, months or custom range), categories and
- * accounts. Shows the total (and its share of the budget for a whole month), a bar per
+ * Spending for any filter: a date span (month, months or custom range), categories,
+ * accounts, who it was for and which budget paid. Shows the total (and, for a whole month,
+ * how much counts against the budget), a bar per
  * category, a 6-month trend for the same filter, and the matching spends by date.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,13 +86,18 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
     val data by vm.analysis.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val people by vm.people.collectAsStateWithLifecycle()
+    val pots by vm.pots.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
     val accById = accounts.associateBy { it.id }
+    val personById = people.associateBy { it.id }
+    val potById = pots.associateBy { it.id }
     val today = LocalDate.now()
     val zone = ZoneId.systemDefault()
     var pickingCategories by remember { mutableStateOf(false) }
     var pickingAccounts by remember { mutableStateOf(false) }
     var pickingRange by remember { mutableStateOf(false) }
+    var pickingBudgets by remember { mutableStateOf(false) }
     fun update(f: AnalysisFilter) { vm.analysisFilter.value = f }
 
     Scaffold(
@@ -113,10 +120,20 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
                             1 -> accById[filter.accountIds.first()]?.name ?: "1 account"
                             else -> "${filter.accountIds.size} accounts"
                         },
+                        budgetLabel = when {
+                            filter.budgetIds.isEmpty() -> "All budgets"
+                            filter.budgetIds.size > 1 -> "${filter.budgetIds.size} budgets"
+                            filter.budgetIds.first() == AnalysisFilter.MONTHLY_BUDGET -> "Monthly budget"
+                            else -> potById[filter.budgetIds.first()]?.name ?: "1 pot"
+                        },
+                        // The budget filter only matters once there is a pot to tell apart.
+                        showBudgets = pots.isNotEmpty() || filter.budgetIds.isNotEmpty(),
                         onSpan = { update(filter.copy(span = it)) },
                         onCustomRange = { pickingRange = true },
                         onCategories = { pickingCategories = true },
                         onAccounts = { pickingAccounts = true },
+                        onForWhom = { update(filter.copy(forWhom = it)) },
+                        onBudgets = { pickingBudgets = true },
                         onClear = { update(AnalysisFilter(filter.span)) },
                     )
                 }
@@ -133,17 +150,29 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp)) {
                         Text(Money.format(r.spentPaise), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
-                        val parts = mutableListOf(if (r.count == 1) "1 spend" else "${r.count} spends")
-                        r.budgetPaise?.takeIf { it > 0 }?.let { b ->
-                            val pct = 100.0 * r.spentPaise / b
-                            val shown = if (pct > 0 && pct < 1) "under 1%" else "${pct.toInt()}%"
-                            parts += "$shown of the ${Money.format(b)} budget"
+                        val what = when (filter.forWhom) {
+                            null -> "paid"
+                            ForWhom.ME -> "my part"
+                            ForWhom.OTHERS -> "spent for others"
                         }
-                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "$what · " + if (r.count == 1) "1 spend" else "${r.count} spends",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        // The budget share counts only what is against the budget: not pots, not others' parts.
                         r.budgetPaise?.takeIf { it > 0 }?.let { b ->
+                            val pct = 100.0 * r.budgetCountedPaise / b
+                            val shown = if (pct > 0 && pct < 1) "under 1%" else "${pct.toInt()}%"
+                            Text(
+                                if (r.budgetCountedPaise == r.spentPaise) "$shown of the ${Money.format(b)} budget"
+                                else "${Money.format(r.budgetCountedPaise)} of it counts against the ${Money.format(b)} budget ($shown)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Spacer(Modifier.height(10.dp))
                             LinearProgressIndicator(
-                                progress = { (r.spentPaise.toFloat() / b).coerceIn(0f, 1f) },
+                                progress = { (r.budgetCountedPaise.toFloat() / b).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().height(6.dp),
                                 drawStopIndicator = {},
                             )
@@ -195,7 +224,10 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
                         } else {
                             HorizontalDivider()
                         }
-                        SpendRow(e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today, showDate = false) { onEdit(e) }
+                        SpendRow(
+                            e, catById[e.categoryId]?.name ?: "?", catById[e.categoryId]?.color, accById[e.accountId]?.name ?: "?", today,
+                            showDate = false, extra = spendExtra(e, personById, potById),
+                        ) { onEdit(e) }
                     }
                 }
             }
@@ -218,6 +250,16 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
             selected = filter.accountIds,
             onDone = { update(filter.copy(accountIds = it)); pickingAccounts = false },
             onDismiss = { pickingAccounts = false },
+        )
+    }
+    if (pickingBudgets) {
+        PickSheet(
+            title = "Budget",
+            items = listOf(Triple(AnalysisFilter.MONTHLY_BUDGET, "Monthly budget", null)) +
+                pots.filter { !it.archived || it.id in filter.budgetIds }.map { Triple(it.id, it.name, null) },
+            selected = filter.budgetIds,
+            onDone = { update(filter.copy(budgetIds = it)); pickingBudgets = false },
+            onDismiss = { pickingBudgets = false },
         )
     }
     if (pickingRange) {
@@ -252,7 +294,7 @@ fun AnalysisScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (ExpenseEntity
     }
 }
 
-/** Period · Categories · Paid with, as chips, plus Clear when a category or account is picked. */
+/** Period · Categories · Paid with · For · Budget, as chips, plus Clear when any filter is set. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Filters(
@@ -260,13 +302,18 @@ private fun Filters(
     today: LocalDate,
     categoryLabel: String,
     accountLabel: String,
+    budgetLabel: String,
+    showBudgets: Boolean,
     onSpan: (DateSpan) -> Unit,
     onCustomRange: () -> Unit,
     onCategories: () -> Unit,
     onAccounts: () -> Unit,
+    onForWhom: (ForWhom?) -> Unit,
+    onBudgets: () -> Unit,
     onClear: () -> Unit,
 ) {
     var periodMenu by remember { mutableStateOf(false) }
+    var forMenu by remember { mutableStateOf(false) }
     val now = YearMonth.from(today)
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -305,7 +352,36 @@ private fun Filters(
             label = { Text(accountLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
         )
-        if (filter.categoryIds.isNotEmpty() || filter.accountIds.isNotEmpty()) {
+        Box {
+            FilterChip(
+                selected = filter.forWhom != null,
+                onClick = { forMenu = true },
+                label = {
+                    Text(
+                        when (filter.forWhom) {
+                            null -> "Anyone"
+                            ForWhom.ME -> "For me"
+                            ForWhom.OTHERS -> "For others"
+                        },
+                    )
+                },
+                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+            )
+            DropdownMenu(expanded = forMenu, onDismissRequest = { forMenu = false }) {
+                listOf(null to "Anyone (full amounts)", ForWhom.ME to "For me (my part)", ForWhom.OTHERS to "For others (their part)").forEach { (w, text) ->
+                    DropdownMenuItem(text = { Text(text) }, onClick = { onForWhom(w); forMenu = false })
+                }
+            }
+        }
+        if (showBudgets) {
+            FilterChip(
+                selected = filter.budgetIds.isNotEmpty(),
+                onClick = onBudgets,
+                label = { Text(budgetLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) },
+            )
+        }
+        if (filter.isFiltered) {
             TextButton(onClick = onClear) { Text("Clear") }
         }
     }

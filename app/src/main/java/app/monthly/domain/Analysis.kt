@@ -40,20 +40,52 @@ data class DateSpan(val start: LocalDate, val end: LocalDate) {
     }
 }
 
-/** What to look at: a date span, and which categories and accounts (empty = all). */
+/** Whose part of a spend to look at: my own, or what was spent for other people. */
+enum class ForWhom { ME, OTHERS }
+
+/**
+ * What to look at: a date span, and which categories, accounts and budgets (empty = all).
+ * [budgetIds] holds pot ids, and [MONTHLY_BUDGET] for spends from the monthly budget.
+ * With [forWhom] set, each spend counts only that part of its amount; otherwise the full amount.
+ */
 data class AnalysisFilter(
     val span: DateSpan,
     val categoryIds: Set<Long> = emptySet(),
     val accountIds: Set<Long> = emptySet(),
+    val forWhom: ForWhom? = null,
+    val budgetIds: Set<Long> = emptySet(),
 ) {
-    fun matches(e: ExpenseAmount) =
-        (categoryIds.isEmpty() || e.categoryId in categoryIds) && (accountIds.isEmpty() || e.accountId in accountIds)
+    /** The part of [e] this filter looks at. */
+    fun amountOf(e: ExpenseAmount): Long = when (forWhom) {
+        null -> e.amountPaise
+        ForWhom.ME -> e.minePaise
+        ForWhom.OTHERS -> e.owedPaise
+    }
+
+    /** Every filter except the category one, so the category breakdown can show all of them. */
+    fun matchesExceptCategory(e: ExpenseAmount) =
+        (accountIds.isEmpty() || e.accountId in accountIds) &&
+            (budgetIds.isEmpty() || (e.potId ?: MONTHLY_BUDGET) in budgetIds) &&
+            (forWhom == null || amountOf(e) > 0)
+
+    fun matches(e: ExpenseAmount) = (categoryIds.isEmpty() || e.categoryId in categoryIds) && matchesExceptCategory(e)
+
+    val isFiltered: Boolean
+        get() = categoryIds.isNotEmpty() || accountIds.isNotEmpty() || forWhom != null || budgetIds.isNotEmpty()
+
+    companion object {
+        /** The monthly budget in [budgetIds]. Pot ids start at 1. */
+        const val MONTHLY_BUDGET = 0L
+    }
 }
 
 data class AnalysisResult(
     val filter: AnalysisFilter,
+    /** The matching spends, counted as [AnalysisFilter.amountOf]. */
     val spentPaise: Long,
     val count: Int,
+    /** How much of the matching spends counts against the monthly budget. */
+    val budgetCountedPaise: Long,
     /** Spent per category in the span, largest first, after the account filter (not the category filter). */
     val byCategory: List<Share>,
     /** The month's budget when the span is one whole month, else null. */
@@ -75,21 +107,20 @@ object Analysis {
         val (start, end) = filter.span.bounds(zone)
         val inSpan = expenses.filter { it.atMillis in start until end }
         // The category breakdown ignores the category filter, so every category stays tappable.
-        val forBreakdown = inSpan.filter { filter.accountIds.isEmpty() || it.accountId in filter.accountIds }
+        val forBreakdown = inSpan.filter(filter::matchesExceptCategory)
         val matching = inSpan.filter(filter::matches)
-        val byCategory = forBreakdown.groupBy { it.categoryId }
-            .map { (id, list) -> Share(id, list.sumOf { it.amountPaise }) }
-            .sortedByDescending { it.amountPaise }
+        val byCategory = MonthTotals.shares(forBreakdown, { it.categoryId }, filter::amountOf)
         val last = YearMonth.from(filter.span.end)
         val trend = (Analysis.TREND_MONTHS - 1 downTo 0).map { i ->
             val m = last.minusMonths(i.toLong())
             val (ms, me) = MonthTotals.bounds(m, zone)
-            m to expenses.filter { it.atMillis in ms until me && filter.matches(it) }.sumOf { it.amountPaise }
+            m to expenses.filter { it.atMillis in ms until me && filter.matches(it) }.sumOf(filter::amountOf)
         }
         return AnalysisResult(
             filter,
-            matching.sumOf { it.amountPaise },
+            matching.sumOf(filter::amountOf),
             matching.size,
+            if (filter.forWhom == ForWhom.OTHERS) 0 else matching.sumOf { it.budgetPaise },
             byCategory,
             filter.span.wholeMonth?.let { Budgets.forMonth(it, budgets) },
             trend,

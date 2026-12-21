@@ -68,6 +68,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val settings = vm.repo.settings
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val pots by vm.pots.collectAsStateWithLifecycle()
+    val people by vm.people.collectAsStateWithLifecycle()
     val budget by vm.currentBudget.collectAsStateWithLifecycle()
     var showNotif by remember { mutableStateOf(settings.showNotification) }
     var reminderOn by remember { mutableStateOf(settings.reminderOn) }
@@ -76,7 +78,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var defAcc by remember { mutableStateOf(settings.defaultAccountId) }
     var editingBudget by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Pair<String, Item?>?>(null) } // ("category"|"account", item or null for new)
+    var editing by remember { mutableStateOf<Pair<String, Item?>?>(null) } // ("category"|"account"|"pot"|"person", item or null for new)
     var confirmImport by remember { mutableStateOf(false) }
     var pickingTheme by remember { mutableStateOf(false) }
     val theme by settings.theme.collectAsStateWithLifecycle()
@@ -148,6 +150,18 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 onEdit = { editing = "account" to it },
                 onAdd = { editing = "account" to null },
             )
+            nameSection(
+                "Savings pots", "Spends paid from a pot don't count against the monthly budget.",
+                pots.map { Item(it.id, it.name, it.archived, null) },
+                onEdit = { editing = "pot" to it },
+                onAdd = { editing = "pot" to null },
+            )
+            nameSection(
+                "People", "People you spend for. What they owe is under \"Owed to you\".",
+                people.map { Item(it.id, it.name, it.archived, null) },
+                onEdit = { editing = "person" to it },
+                onAdd = { editing = "person" to null },
+            )
             item {
                 SectionTitle("Appearance")
                 ListItem(
@@ -218,6 +232,10 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             onDismiss = { editing = null },
         ) { name, archived ->
             when {
+                kind == "pot" && item == null -> vm.addPot(name)
+                kind == "pot" -> pots.firstOrNull { it.id == item!!.id }?.let { vm.updatePot(it.copy(name = name, archived = archived)) }
+                kind == "person" && item == null -> vm.addPerson(name)
+                kind == "person" -> people.firstOrNull { it.id == item!!.id }?.let { vm.updatePerson(it.copy(name = name, archived = archived)) }
                 kind == "category" && item == null -> vm.addCategory(name)
                 kind == "category" -> categories.firstOrNull { it.id == item!!.id }?.let { vm.updateCategory(it.copy(name = name, archived = archived)) }
                 item == null -> vm.addAccount(name)
@@ -305,6 +323,28 @@ private fun LazyListScope.listSection(
             supportingContent = { Text("Archived · tap to edit") },
             modifier = Modifier.clickable { onEdit(c) },
         )
+    }
+}
+
+/** A plain list of names (pots, people): tap to rename or archive, plus Add. */
+private fun LazyListScope.nameSection(title: String, hint: String, items: List<Item>, onEdit: (Item) -> Unit, onAdd: () -> Unit) {
+    item {
+        SectionTitle(title)
+        Text(hint, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    items(items, key = { "$title-${it.id}" }) { c ->
+        ListItem(
+            headlineContent = { Text(c.name, color = if (c.archived) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface) },
+            supportingContent = if (c.archived) ({ Text("Archived · tap to edit") }) else null,
+            modifier = Modifier.clickable { onEdit(c) },
+        )
+    }
+    item {
+        TextButton(onClick = onAdd, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Icon(Icons.Default.Add, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Add")
+        }
     }
 }
 

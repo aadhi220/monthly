@@ -23,8 +23,8 @@ android {
         applicationId = "app.monthly.budget"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.8"
+        versionCode = 10
+        versionName = "1.0.9"
     }
 
     signingConfigs {
@@ -89,4 +89,6 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)
+    // Android's org.json is a stub in JVM unit tests; backup tests need the real one.
+    testImplementation(libs.org.json)
 }

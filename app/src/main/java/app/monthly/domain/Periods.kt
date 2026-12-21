@@ -111,20 +111,19 @@ data class PeriodSummary(
 )
 
 object PeriodTotals {
+    /** Like the month: spent, count and categories are budget spends; paid-with is full amounts. */
     fun compute(period: Period, expenses: List<ExpenseAmount>, zone: ZoneId): PeriodSummary {
         val (start, end) = period.bounds(zone)
         val inside = expenses.filter { it.atMillis in start until end }
-        fun shares(key: (ExpenseAmount) -> Long) = inside.groupBy(key)
-            .map { (id, list) -> Share(id, list.sumOf { it.amountPaise }) }
-            .sortedByDescending { it.amountPaise }
+        val counted = inside.filter { it.budgetPaise > 0 }
         val byDay = inside.groupBy { java.time.Instant.ofEpochMilli(it.atMillis).atZone(zone).toLocalDate() }
         return PeriodSummary(
             period,
-            inside.sumOf { it.amountPaise },
-            inside.size,
-            shares { it.categoryId },
-            shares { it.accountId },
-            period.days.map { d -> d to (byDay[d]?.sumOf { it.amountPaise } ?: 0L) },
+            inside.sumOf { it.budgetPaise },
+            counted.size,
+            MonthTotals.shares(inside, { it.categoryId }, { it.budgetPaise }),
+            MonthTotals.shares(inside, { it.accountId }, { it.amountPaise }),
+            period.days.map { d -> d to (byDay[d]?.sumOf { it.budgetPaise } ?: 0L) },
         )
     }
 }

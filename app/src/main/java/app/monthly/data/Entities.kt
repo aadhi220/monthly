@@ -71,8 +71,15 @@ data class AccountEntity(
     val archived: Boolean = false,
 )
 
-/** One spend against the monthly budget. Categories and accounts are archived, never deleted. */
-@Entity(tableName = "expenses", indices = [Index("at"), Index("category_id"), Index("account_id")])
+/**
+ * One spend. Categories, accounts, people and pots are archived, never deleted.
+ * It counts against the monthly budget as its amount less [owedPaise], and not at all
+ * when [potId] is set.
+ */
+@Entity(
+    tableName = "expenses",
+    indices = [Index("at"), Index("category_id"), Index("account_id"), Index("person_id"), Index("pot_id")],
+)
 data class ExpenseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "amount_paise") val amountPaise: Long,
@@ -81,6 +88,42 @@ data class ExpenseEntity(
     @ColumnInfo(name = "category_id") val categoryId: Long,
     @ColumnInfo(name = "account_id") val accountId: Long,
     val note: String = "",
+    /** Who it was (partly) for. Null when it was all for me. */
+    @ColumnInfo(name = "person_id") val personId: Long? = null,
+    /** The part [personId] owes back: the whole amount, or their share of a split. */
+    @ColumnInfo(name = "owed_paise", defaultValue = "0") val owedPaise: Long = 0,
+    /** The savings pot that paid for it. Null for the monthly budget. */
+    @ColumnInfo(name = "pot_id") val potId: Long? = null,
+)
+
+/** Someone I spend for, who pays me back. */
+@Entity(tableName = "people", indices = [Index(value = ["name"], unique = true)])
+data class PersonEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
+    val archived: Boolean = false,
+)
+
+/** A savings pot that pays for some bills outside the monthly budget (e.g. "Wifi & Mobile"). */
+@Entity(tableName = "pots", indices = [Index(value = ["name"], unique = true)])
+data class PotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
+    val archived: Boolean = false,
+)
+
+/** Money a person paid back, or a remainder written off ([writeOff]), which counts as paid. */
+@Entity(tableName = "repayments", indices = [Index("person_id"), Index("at")])
+data class RepaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "person_id") val personId: Long,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    /** Epoch millis. */
+    val at: Long,
+    val note: String = "",
+    @ColumnInfo(name = "write_off") val writeOff: Boolean = false,
 )
 
 /** Monthly budget from [fromMonth] ("2026-12") on, until a later row replaces it. */
