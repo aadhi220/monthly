@@ -1,7 +1,11 @@
 package app.monthly.data
 
 import androidx.room3.withWriteTransaction
+import app.monthly.domain.AccountKind
+import app.monthly.domain.CardMoveKind
 import org.json.JSONArray
+import java.time.LocalDate
+import java.time.YearMonth
 import org.json.JSONObject
 
 /** Everything in the app, as read from or written to a backup file. */
@@ -14,6 +18,10 @@ data class BackupData(
     val people: List<PersonEntity> = emptyList(),
     val pots: List<PotEntity> = emptyList(),
     val repayments: List<RepaymentEntity> = emptyList(),
+    val cardMoves: List<CardMoveEntity> = emptyList(),
+    val statements: List<StatementEntity> = emptyList(),
+    val statementTicks: List<StatementTickEntity> = emptyList(),
+    val settlements: List<SettlementEntity> = emptyList(),
 )
 
 /** The version 1 card tables, kept as they were. */
@@ -26,9 +34,11 @@ data class LegacyData(
 
 /**
  * JSON backup. Version 2: {"app":"monthly","version":2,"budgets","categories","accounts",
- * "expenses","people","pots","repayments","legacy":{cards,tags,spends}}. People, pots,
- * repayments and the spend fields personId, owedPaise and potId came later and are optional,
- * so older version 2 files still import. Version 1 files (cards only) import into the legacy
+ * "expenses","people","pots","repayments","cardMoves","statements","statementTicks","settlements",
+ * "legacy":{cards,tags,spends}}. People, pots, repayments, card moves, statements, ticks,
+ * settlements, the spend fields personId, owedPaise and potId, and the account
+ * fields kind, closeDay, dueDay and trackFrom came later and are optional, so older version 2
+ * files still import. Version 1 files (cards only) import into the legacy
  * tables. Import replaces everything in the app.
  */
 object Backup {
@@ -37,7 +47,7 @@ object Backup {
     suspend fun read(db: AppDatabase): BackupData = db.backup().run {
         BackupData(
             budgets(), categories(), accounts(), expenses(), LegacyData(cards(), tags(), spends(), spendTags()),
-            people(), pots(), repayments(),
+            people(), pots(), repayments(), cardMoves(), statements(), statementTicks(), settlements(),
         )
     }
 
@@ -45,10 +55,12 @@ object Backup {
         db.withWriteTransaction {
             db.backup().run {
                 clearExpenses(); clearBudgets(); clearCategories(); clearAccounts()
-                clearRepayments(); clearPeople(); clearPots()
+                clearCardMoves(); clearStatementTicks(); clearStatements(); clearSettlements(); clearRepayments(); clearPeople(); clearPots()
                 clearSpendTags(); clearSpends(); clearTags(); clearCards()
                 insertBudgets(d.budgets); insertCategories(d.categories); insertAccounts(d.accounts)
                 insertPeople(d.people); insertPots(d.pots); insertExpenses(d.expenses); insertRepayments(d.repayments)
+                insertCardMoves(d.cardMoves)
+                insertStatements(d.statements); insertStatementTicks(d.statementTicks); insertSettlements(d.settlements)
                 insertCards(d.legacy.cards); insertTags(d.legacy.tags); insertSpends(d.legacy.spends); insertSpendTags(d.legacy.spendTags)
             }
         }
@@ -78,6 +90,8 @@ object Backup {
             }))
             .put("accounts", JSONArray(d.accounts.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("sortOrder", it.sortOrder).put("archived", it.archived)
+                    .put("kind", it.kind).put("closeDay", it.closeDay ?: JSONObject.NULL).put("dueDay", it.dueDay ?: JSONObject.NULL)
+                    .put("trackFrom", it.trackFrom ?: JSONObject.NULL)
             }))
             .put("people", JSONArray(d.people.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("sortOrder", it.sortOrder).put("archived", it.archived)
@@ -94,6 +108,21 @@ object Backup {
             .put("repayments", JSONArray(d.repayments.map {
                 JSONObject().put("id", it.id).put("personId", it.personId).put("amountPaise", it.amountPaise)
                     .put("at", it.at).put("note", it.note).put("writeOff", it.writeOff)
+            }))
+            .put("cardMoves", JSONArray(d.cardMoves.map {
+                JSONObject().put("id", it.id).put("accountId", it.accountId).put("amountPaise", it.amountPaise)
+                    .put("at", it.at).put("kind", it.kind).put("note", it.note)
+            }))
+            .put("statements", JSONArray(d.statements.map {
+                JSONObject().put("id", it.id).put("accountId", it.accountId).put("closeDate", it.closeDate)
+                    .put("spendsPaise", it.spendsPaise).put("duePaise", it.duePaise ?: JSONObject.NULL)
+                    .put("dueDate", it.dueDate ?: JSONObject.NULL).put("note", it.note)
+            }))
+            .put("statementTicks", JSONArray(d.statementTicks.map {
+                JSONObject().put("accountId", it.accountId).put("closeDate", it.closeDate).put("expenseId", it.expenseId)
+            }))
+            .put("settlements", JSONArray(d.settlements.map {
+                JSONObject().put("month", it.month).put("settledAt", it.settledAt).put("note", it.note)
             }))
             .put("legacy", legacy)
             .toString(2)
@@ -113,7 +142,13 @@ object Backup {
             CategoryEntity(it.getLong("id"), it.getString("name"), it.optString("color", "#9E9E9E"), it.optInt("sortOrder"), it.optBoolean("archived"))
         }
         val accounts = root.getJSONArray("accounts").objects().map {
-            AccountEntity(it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"))
+            AccountEntity(
+                it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"),
+                kind = AccountKind.of(it.optString("kind").ifEmpty { null }).name,
+                closeDay = it.optLongOrNull("closeDay")?.toInt(),
+                dueDay = it.optLongOrNull("dueDay")?.toInt(),
+                trackFrom = it.optLongOrNull("trackFrom"),
+            )
         }
         val people = root.optJSONArray("people")?.objects().orEmpty().map {
             PersonEntity(it.getLong("id"), it.getString("name"), it.optInt("sortOrder"), it.optBoolean("archived"))
@@ -132,6 +167,23 @@ object Backup {
         val repayments = root.optJSONArray("repayments")?.objects().orEmpty().map {
             RepaymentEntity(it.getLong("id"), it.getLong("personId"), it.getLong("amountPaise"), it.getLong("at"), it.optString("note"), it.optBoolean("writeOff"))
         }
+        val cardMoves = root.optJSONArray("cardMoves")?.objects().orEmpty().map {
+            CardMoveEntity(it.getLong("id"), it.getLong("accountId"), it.getLong("amountPaise"), it.getLong("at"), it.getString("kind"), it.optString("note"))
+        }
+        val statements = root.optJSONArray("statements")?.objects().orEmpty().map {
+            StatementEntity(
+                it.getLong("id"), it.getLong("accountId"), it.getString("closeDate"), it.getLong("spendsPaise"),
+                it.optLongOrNull("duePaise"), it.optString("dueDate").takeIf { d -> d.isNotEmpty() && !it.isNull("dueDate") }, it.optString("note"),
+            )
+        }
+        val expenseIds = expenses.mapTo(HashSet()) { it.id }
+        // A tick for a spend that no longer exists is dropped, not an error.
+        val ticks = root.optJSONArray("statementTicks")?.objects().orEmpty().map {
+            StatementTickEntity(it.getLong("accountId"), it.getString("closeDate"), it.getLong("expenseId"))
+        }.filter { it.expenseId in expenseIds }.distinct()
+        val settlements = root.optJSONArray("settlements")?.objects().orEmpty().map {
+            SettlementEntity(it.getString("month"), it.getLong("settledAt"), it.optString("note"))
+        }
         val catIds = categories.mapTo(HashSet()) { it.id }
         val accIds = accounts.mapTo(HashSet()) { it.id }
         val personIds = people.mapTo(HashSet()) { it.id }
@@ -142,7 +194,14 @@ object Backup {
         require(expenses.all { it.potId == null || it.potId in potIds }) { "A spend points at a missing pot" }
         require(expenses.all { it.owedPaise in 0..it.amountPaise && (it.owedPaise == 0L || it.personId != null) }) { "A spend has a wrong owed amount" }
         require(repayments.all { it.personId in personIds }) { "A repayment points at a missing person" }
-        return BackupData(budgets, categories, accounts, expenses, legacy, people, pots, repayments)
+        require(accounts.all { a -> listOfNotNull(a.closeDay, a.dueDay).all { it in 1..31 } }) { "A card has a wrong statement day" }
+        require(cardMoves.all { it.accountId in accIds }) { "A card move points at a missing account" }
+        require(cardMoves.all { m -> CardMoveKind.entries.any { it.name == m.kind } && m.amountPaise >= 0 }) { "A card move is not valid" }
+        require(statements.all { it.accountId in accIds && isDate(it.closeDate) && (it.dueDate == null || isDate(it.dueDate)) }) { "A statement is not valid" }
+        require(statements.distinctBy { it.accountId to it.closeDate }.size == statements.size) { "Two statements for the same card and cycle" }
+        require(ticks.all { it.accountId in accIds && isDate(it.closeDate) }) { "A statement tick is not valid" }
+        require(settlements.all { runCatching { YearMonth.parse(it.month) }.isSuccess }) { "A settled month is not valid" }
+        return BackupData(budgets, categories, accounts, expenses, legacy, people, pots, repayments, cardMoves, statements, ticks, settlements)
     }
 
     private fun parseLegacy(o: JSONObject): LegacyData {
@@ -168,6 +227,8 @@ object Backup {
         require(links.all { it.tagId in tagIds }) { "An old spend points at a missing tag" }
         return LegacyData(cards, tags, spends, links.distinct())
     }
+
+    private fun isDate(s: String) = runCatching { LocalDate.parse(s) }.isSuccess
 
     private fun JSONObject.optLongOrNull(key: String): Long? = if (has(key) && !isNull(key)) getLong(key) else null
 

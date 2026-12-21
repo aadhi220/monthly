@@ -146,7 +146,8 @@ private fun PersonDetail(vm: MainViewModel, p: PersonOwed, padding: PaddingValue
     val zone = ZoneId.systemDefault()
     var adding by rememberSaveable { mutableStateOf(false) }
     var writingOff by rememberSaveable { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var writeOffDay by rememberSaveable { mutableStateOf(today.toEpochDay()) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -182,38 +183,50 @@ private fun PersonDetail(vm: MainViewModel, p: PersonOwed, padding: PaddingValue
             }
         }
         if (paid.isNotEmpty()) item {
-            Section("Paid back · tap to remove") {
+            Section("Paid back · tap to change or remove") {
                 paid.forEachIndexed { i, r ->
                     if (i > 0) HorizontalDivider()
-                    RepaymentRow(r, dayLabel(Analysis.dayOf(r.at, zone), today)) { deleting = r.id }
+                    RepaymentRow(r, dayLabel(Analysis.dayOf(r.at, zone), today)) { editing = r.id }
                 }
             }
         }
     }
 
     if (adding) {
-        AmountDialog(
-            "Add repayment", p.leftPaise.coerceAtLeast(0), "What they paid you back",
+        AmountDateDialog(
+            "Add repayment", p.leftPaise.coerceAtLeast(0), today, "What they paid you back",
             onDismiss = { adding = false },
-        ) { vm.addRepayment(p.personId, it); adding = false }
+        ) { paise, day -> vm.addRepayment(p.personId, paise, date = day); adding = false }
     }
     if (writingOff) {
         AlertDialog(
             onDismissRequest = { writingOff = false },
             title = { Text("Write off ${Money.format(p.leftPaise)}?") },
-            text = { Text("Counts the rest as settled. It stays in your spends; it just isn't owed any more.") },
-            confirmButton = { TextButton(onClick = { vm.addRepayment(p.personId, p.leftPaise, writeOff = true); writingOff = false }) { Text("Write off") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Counts the rest as settled. It stays in your spends; it just isn't owed any more.")
+                    DateButton(LocalDate.ofEpochDay(writeOffDay), today, { writeOffDay = it.toEpochDay() })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.addRepayment(p.personId, p.leftPaise, writeOff = true, date = LocalDate.ofEpochDay(writeOffDay)); writingOff = false
+                }) { Text("Write off") }
+            },
             dismissButton = { TextButton(onClick = { writingOff = false }) { Text("Cancel") } },
         )
     }
-    deleting?.let { id ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Remove this repayment?") },
-            text = { Text("What they owe goes back up by this amount.") },
-            confirmButton = { TextButton(onClick = { vm.deleteRepayment(id); deleting = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
-        )
+    paid.firstOrNull { it.id == editing }?.let { r ->
+        AmountDateDialog(
+            if (r.writeOff) "Written off" else "Repayment", r.amountPaise, Analysis.dayOf(r.at, zone),
+            "Removing it puts this amount back on what they owe",
+            onDismiss = { editing = null },
+            onRemove = { vm.deleteRepayment(r.id); editing = null },
+        ) { paise, day ->
+            // Keep the time when the day is unchanged, so the order of the list stays put.
+            val at = if (day == Analysis.dayOf(r.at, zone)) r.at else vm.repo.atOn(day)
+            vm.updateRepayment(r.copy(amountPaise = paise, at = at)); editing = null
+        }
     }
 }
 

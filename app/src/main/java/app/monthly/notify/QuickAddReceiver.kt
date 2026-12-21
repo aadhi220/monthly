@@ -10,6 +10,7 @@ import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Money
 import app.monthly.domain.QuickText
 import kotlinx.coroutines.launch
+import java.time.YearMonth
 
 /** Saves what was typed into a notification, and handles the month-end "Done" button. */
 class QuickAddReceiver : BroadcastReceiver() {
@@ -17,8 +18,13 @@ class QuickAddReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_REPLY -> reply(context, intent)
             ACTION_SAVINGS_DONE -> {
-                context.app.repo.settings.savingsDoneMonth = intent.getStringExtra(EXTRA_MONTH).orEmpty()
                 NotificationManagerCompat.from(context).cancel(Reminders.MONTH_END_ID)
+                val month = runCatching { YearMonth.parse(intent.getStringExtra(EXTRA_MONTH)) }.getOrNull() ?: return
+                val pending = goAsync()
+                val app = context.app
+                app.scope.launch {
+                    try { app.repo.settle(month) } finally { pending.finish() }
+                }
             }
         }
     }

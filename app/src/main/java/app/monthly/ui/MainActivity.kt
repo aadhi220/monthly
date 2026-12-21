@@ -29,6 +29,7 @@ import app.monthly.app
 import app.monthly.data.ExpenseEntity
 import app.monthly.domain.Budgets
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -48,7 +49,8 @@ class MainActivity : ComponentActivity() {
 
 /** What the add/edit sheet is showing: a new spend, or an existing one. */
 private sealed interface Sheet {
-    data class Add(val date: LocalDate?) : Sheet
+    /** A new spend, starting on [date] (default today) and [accountId] (default account). */
+    data class Add(val date: LocalDate?, val accountId: Long? = null) : Sheet
     data class Edit(val expense: ExpenseEntity) : Sheet
 }
 
@@ -60,6 +62,12 @@ private fun MainContent() {
     var settings by rememberSaveable { mutableStateOf(false) }
     var analysis by rememberSaveable { mutableStateOf(false) }
     var owed by rememberSaveable { mutableStateOf(false) }
+    // Card bills: shown when true; on one card when cardId is set, else on the list.
+    var cards by rememberSaveable { mutableStateOf(false) }
+    var cardId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val openCards: (Long?) -> Unit = { cardId = it; cards = true }
+    // The month being settled ("2026-12"), or null.
+    var settleMonth by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
 
     val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -84,13 +92,24 @@ private fun MainContent() {
     UpdateDialog(vm.updates)
 
     when {
+        cards -> {
+            BackHandler { cards = false }
+            CardsScreen(
+                vm, cardId, onBack = { cards = false }, onEdit = { sheet = Sheet.Edit(it) },
+                onAddSpend = { acc, day -> sheet = Sheet.Add(day, acc) },
+            )
+        }
         settings -> {
             BackHandler { settings = false }
-            SettingsScreen(vm, onBack = { settings = false })
+            SettingsScreen(vm, onBack = { settings = false }, onCards = openCards)
         }
         owed -> {
             BackHandler { owed = false }
             OwedScreen(vm, onBack = { owed = false }, onEdit = { sheet = Sheet.Edit(it) })
+        }
+        settleMonth != null -> {
+            BackHandler { settleMonth = null }
+            SettlementScreen(vm, YearMonth.parse(settleMonth), onBack = { settleMonth = null }, onOwed = { owed = true }, onCards = openCards)
         }
         analysis -> {
             BackHandler { analysis = false }
@@ -103,6 +122,8 @@ private fun MainContent() {
             onEdit = { sheet = Sheet.Edit(it) },
             onAnalysis = { analysis = true },
             onOwed = { owed = true },
+            onCards = openCards,
+            onSettle = { settleMonth = it.toString() },
         )
     }
 
@@ -115,7 +136,7 @@ private fun MainContent() {
         ModalBottomSheet(onDismissRequest = { sheet = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             when (s) {
                 is Sheet.Add -> SpendForm(
-                    categories, accounts, prefs.defaultCategoryId, prefs.defaultAccountId,
+                    categories, accounts, prefs.defaultCategoryId, s.accountId ?: prefs.defaultAccountId,
                     onSave = { vm.save(it); sheet = null },
                     onAddCategory = { vm.repo.addCategory(it) },
                     initialDate = s.date,

@@ -55,7 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.monthly.data.CardInfo
 import app.monthly.data.ExpenseEntity
+import app.monthly.domain.CardTracker
+import app.monthly.domain.MonthSettlement
 import app.monthly.data.PersonEntity
 import app.monthly.data.PotEntity
 import app.monthly.domain.Owed
@@ -89,6 +92,10 @@ fun Dashboard(
     onEdit: (ExpenseEntity) -> Unit,
     onAnalysis: () -> Unit,
     onOwed: () -> Unit,
+    /** Opens card bills: one card by id, or the list for null. */
+    onCards: (Long?) -> Unit,
+    /** Opens the month-end settlement of a month. */
+    onSettle: (YearMonth) -> Unit,
 ) {
     val period by vm.period.collectAsStateWithLifecycle()
     val today = LocalDate.now()
@@ -134,8 +141,8 @@ fun Dashboard(
         val padding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = 96.dp)
         // Tapping a category opens Analysis on the period in view, filtered to that category.
         val onCategory: (Long) -> Unit = { id -> vm.openAnalysis(DateSpan(period.start, period.end), id); onAnalysis() }
-        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit, onCategory, onOwed)
-        else PeriodView(vm, padding, today, onEdit, onCategory, onOwed)
+        if (period.span == Span.MONTH) MonthView(vm, padding, today, onEdit, onCategory, onOwed, onCards, onSettle)
+        else PeriodView(vm, padding, today, onEdit, onCategory, onOwed, onCards)
     }
 }
 
@@ -164,6 +171,8 @@ private fun MonthView(
     onEdit: (ExpenseEntity) -> Unit,
     onCategory: (Long) -> Unit,
     onOwed: () -> Unit,
+    onCards: (Long?) -> Unit,
+    onSettle: (YearMonth) -> Unit,
 ) {
     val month by vm.month.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
@@ -171,9 +180,10 @@ private fun MonthView(
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
-    val savingsDone by vm.savingsDone.collectAsStateWithLifecycle()
+    val settled by vm.settled.collectAsStateWithLifecycle()
     val update by vm.updates.available.collectAsStateWithLifecycle()
     val owed by vm.owed.collectAsStateWithLifecycle()
+    val cards by vm.cards.collectAsStateWithLifecycle()
     val people by vm.people.collectAsStateWithLifecycle()
     val pots by vm.pots.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
@@ -187,11 +197,20 @@ private fun MonthView(
         update?.let { r ->
             item { Notice("Update available: Monthly ${r.tag.removePrefix("v")}", "Update", false) { vm.updates.show(r) } }
         }
-        // Month-end: last month's leftover goes to Savings (or the overspend came from Emergency).
+        // Month-end: from the 1st, settle last month until it is marked settled.
         val last = history.firstOrNull { it.month == current.minusMonths(1) }
-        if (month == current && last != null && last.spentPaise > 0 && savingsDone != last.month.toString()) {
+        val toSettle = last?.let { MonthSettlement.toSettle(today, it, settled) }
+        if (month == current && last != null && toSettle != null) {
+            item { SettleCard("Settle ${last.month.label()}", MonthSettlement.of(last).text(), last.isOver) { onSettle(last.month) } }
+        }
+        // Any past month: its settlement, settled or not.
+        if (month < current && s.paidPaise > 0) {
             item {
-                Notice(Texts.monthEnd(last), if (last.isOver) "OK" else "Done, moved", last.isOver) { vm.markSavingsDone(last.month) }
+                val done = month in settled
+                SettleCard(
+                    if (done) "${month.label()} settled" else "Settle ${month.label()}",
+                    MonthSettlement.of(s).text(), s.isOver && !done, quiet = done,
+                ) { onSettle(month) }
             }
         }
         if (month == current && today.dayOfMonth == today.lengthOfMonth() && s.leftPaise > 0) {
@@ -199,6 +218,7 @@ private fun MonthView(
         }
         item { Hero(s, today) }
         owedItem(Owed.total(owed), onOwed)
+        moveItem(cards, onCards)
         if (s.byCategory.isNotEmpty()) {
             item {
                 Section("By category · tap one for details") {
@@ -220,8 +240,11 @@ private fun MonthView(
         if (s.byAccount.isNotEmpty()) {
             item {
                 Section("Paid with · full amounts") {
+                    val cardIds = cards.mapTo(HashSet()) { it.account.id }
                     s.byAccount.forEach { share ->
-                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.paidPaise, MaterialTheme.colorScheme.primary)
+                        // A card opens its statement and set-aside page.
+                        val open = if (share.id in cardIds) ({ onCards(share.id) }) else null
+                        ShareRow(accById[share.id]?.name ?: "?", share.amountPaise, s.paidPaise, MaterialTheme.colorScheme.primary, open)
                     }
                 }
             }
@@ -256,6 +279,7 @@ private fun PeriodView(
     onEdit: (ExpenseEntity) -> Unit,
     onCategory: (Long) -> Unit,
     onOwed: () -> Unit,
+    onCards: (Long?) -> Unit,
 ) {
     val period by vm.period.collectAsStateWithLifecycle()
     val summary by vm.periodSummary.collectAsStateWithLifecycle()
@@ -263,6 +287,7 @@ private fun PeriodView(
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val owed by vm.owed.collectAsStateWithLifecycle()
+    val cards by vm.cards.collectAsStateWithLifecycle()
     val people by vm.people.collectAsStateWithLifecycle()
     val pots by vm.pots.collectAsStateWithLifecycle()
     val catById = categories.associateBy { it.id }
@@ -274,6 +299,7 @@ private fun PeriodView(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SpentHero(s, today) }
         owedItem(Owed.total(owed), onOwed)
+        moveItem(cards, onCards)
         if (period.span == Span.WEEK) {
             item { Section("Each day") { WeekBars(s, today, onDay = vm::showDay) } }
         }
@@ -477,11 +503,12 @@ private fun CategoryDonut(spent: Long, shares: List<Share>, names: Map<Long, Str
 }
 
 @Composable
-private fun ShareRow(name: String, amount: Long, total: Long, color: Color) {
-    Column {
-        Row {
+private fun ShareRow(name: String, amount: Long, total: Long, color: Color, onClick: (() -> Unit)? = null) {
+    Column(if (onClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick) else Modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Text(Money.format(amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Open card", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(4.dp))
         LinearProgressIndicator(
@@ -543,6 +570,44 @@ private fun androidx.compose.foundation.lazy.LazyListScope.owedItem(total: Long,
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Owed to you", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(Money.format(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
+    }
+}
+
+/** "Settle November · Leftover ₹X → move to Savings", opening the settlement. */
+@Composable
+private fun SettleCard(title: String, detail: String, warn: Boolean, quiet: Boolean = false, onClick: () -> Unit) {
+    val color = when {
+        quiet -> MaterialTheme.colorScheme.surfaceContainer
+        warn -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.tertiaryContainer
+    }
+    Card(onClick = onClick, colors = CardDefaults.cardColors(containerColor = color)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(detail, style = MaterialTheme.typography.bodyMedium)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+        }
+    }
+}
+
+/** "Move ₹X to card money" on the dashboard, only when a tracked card is short. */
+private fun androidx.compose.foundation.lazy.LazyListScope.moveItem(cards: List<CardInfo>, onCards: (Long?) -> Unit) {
+    val short = cards.filter { !it.account.archived && it.status?.isShort == true }
+    val total = CardTracker.totalToMove(short.mapNotNull { it.status })
+    if (total <= 0) return
+    item {
+        Card(
+            onClick = { onCards(short.singleOrNull()?.account?.id) },
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Move to card money", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 Text(Money.format(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }

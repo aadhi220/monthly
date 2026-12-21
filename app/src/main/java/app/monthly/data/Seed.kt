@@ -15,5 +15,6 @@ object Seed {
         "Others" to "#9E9E9E",
     )
 
-    val accounts: List<String> = listOf("Bank", "Credit card", "Cash")
+    /** Name and [app.monthly.domain.AccountKind]. A new card has no statement days until the user sets them. */
+    val accounts: List<Pair<String, String>> = listOf("Bank" to "BANK", "Credit card" to "CARD", "Cash" to "CASH")
 }

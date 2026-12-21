@@ -27,7 +27,7 @@ object Reminders {
         if (today.dayOfMonth == 1) {
             val last = YearMonth.from(today).minusMonths(1)
             val ls = repo.summary(last)
-            if (repo.settings.savingsDoneMonth != last.toString() && ls.spentPaise > 0) lines += Texts.monthEnd(ls)
+            if (!repo.isSettled(last) && ls.spentPaise > 0) lines += Texts.monthEnd(ls) + " Open Monthly to settle it."
         }
         val b = NotificationCompat.Builder(context, QuickNotification.CH_REMIND)
             .setSmallIcon(R.drawable.ic_notification)
@@ -43,9 +43,9 @@ object Reminders {
         QuickNotification.post(context, DAILY_ID, b)
     }
 
-    /** "₹X left in November. Move it to Savings." with a Done button. */
+    /** "₹X left in November. Move it to Savings." with a button that marks the month settled. */
     suspend fun postMonthEnd(context: Context, repo: Repository, month: YearMonth) {
-        if (!QuickNotification.canPost(context) || repo.settings.savingsDoneMonth == month.toString()) return
+        if (!QuickNotification.canPost(context) || repo.isSettled(month)) return
         QuickNotification.ensureChannels(context)
         val s = repo.summary(month)
         if (s.spentPaise == 0L) return // nothing was tracked that month (e.g. before the app was used)
@@ -59,7 +59,7 @@ object Reminders {
         val b = NotificationCompat.Builder(context, QuickNotification.CH_MONTH)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(Texts.monthEnd(s))
-            .setContentText("The new month starts at $next.")
+            .setContentText("The new month starts at $next. Open Monthly to settle ${Texts.monthName(s)}.")
             .setContentIntent(QuickNotification.openApp(context))
             .addAction(R.drawable.ic_add, if (s.isOver || s.leftPaise <= 0) "OK" else "Done, moved", done)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

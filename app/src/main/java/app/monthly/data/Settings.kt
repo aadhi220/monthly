@@ -69,7 +69,10 @@ class Settings(context: Context) {
         get() = prefs.getString("view_span", "MONTH") ?: "MONTH"
         set(v) = prefs.edit { putString("view_span", v) }
 
-    /** Last month ("2026-11") whose leftover the user marked as moved to Savings. */
+    /**
+     * Last month ("2026-11") whose leftover the user marked as moved to Savings. Only read once,
+     * to move it into the settlements table (`Repository.moveSavingsDone`); empty after that.
+     */
     var savingsDoneMonth: String
         get() = prefs.getString("savings_done_month", "") ?: ""
         set(v) = prefs.edit { putString("savings_done_month", v) }

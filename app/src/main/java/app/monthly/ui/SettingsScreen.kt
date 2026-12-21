@@ -52,19 +52,27 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.monthly.data.AccountEntity
 import app.monthly.data.ThemeMode
+import app.monthly.domain.AccountKind
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.FilterChip
 import app.monthly.domain.Money
 import app.monthly.update.Updater
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-/** One row of an editable list (category or account). */
-private data class Item(val id: Long, val name: String, val archived: Boolean, val color: Color?)
+/** One row of an editable list (category or account). [detail] is a line under the name. */
+private data class Item(val id: Long, val name: String, val archived: Boolean, val color: Color?, val detail: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onCards: (Long?) -> Unit) {
     val settings = vm.repo.settings
     val categories by vm.categories.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
@@ -78,7 +86,9 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     var defAcc by remember { mutableStateOf(settings.defaultAccountId) }
     var editingBudget by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Pair<String, Item?>?>(null) } // ("category"|"account"|"pot"|"person", item or null for new)
+    var editing by remember { mutableStateOf<Pair<String, Item?>?>(null) } // ("category"|"pot"|"person", item or null for new)
+    // An account being edited, or a new one (id 0).
+    var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var pickingTheme by remember { mutableStateOf(false) }
     val theme by settings.theme.collectAsStateWithLifecycle()
@@ -91,7 +101,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         uri?.let { vm.import(it, toast) }
     }
     val catItems = categories.map { Item(it.id, it.name, it.archived, hexColor(it.color)) }
-    val accItems = accounts.map { Item(it.id, it.name, it.archived, null) }
+    val accItems = accounts.map { Item(it.id, it.name, it.archived, null, accountDetail(it)) }
     val activeCats = catItems.filter { !it.archived }
     val activeAccs = accItems.filter { !it.archived }
     val effCat = activeCats.firstOrNull { it.id == defCat }?.id ?: activeCats.firstOrNull { it.name == "Others" }?.id ?: activeCats.lastOrNull()?.id
@@ -147,9 +157,17 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 accItems, effAcc,
                 onDefault = { id -> defAcc = id; vm.settingsChanged { settings.defaultAccountId = id } },
                 onMove = { id, d -> vm.moveAccount(id, d) },
-                onEdit = { editing = "account" to it },
-                onAdd = { editing = "account" to null },
+                onEdit = { item -> editingAccount = accounts.firstOrNull { it.id == item.id } },
+                onAdd = { editingAccount = AccountEntity(name = "") },
             )
+            if (accounts.any { !it.archived && AccountKind.of(it.kind) == AccountKind.CARD }) item {
+                ListItem(
+                    headlineContent = { Text("Card bills") },
+                    supportingContent = { Text("Statement cycles and money set aside for each card") },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                    modifier = Modifier.clickable { onCards(null) },
+                )
+            }
             nameSection(
                 "Savings pots", "Spends paid from a pot don't count against the monthly budget.",
                 pots.map { Item(it.id, it.name, it.archived, null) },
@@ -236,12 +254,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 kind == "pot" -> pots.firstOrNull { it.id == item!!.id }?.let { vm.updatePot(it.copy(name = name, archived = archived)) }
                 kind == "person" && item == null -> vm.addPerson(name)
                 kind == "person" -> people.firstOrNull { it.id == item!!.id }?.let { vm.updatePerson(it.copy(name = name, archived = archived)) }
-                kind == "category" && item == null -> vm.addCategory(name)
-                kind == "category" -> categories.firstOrNull { it.id == item!!.id }?.let { vm.updateCategory(it.copy(name = name, archived = archived)) }
-                item == null -> vm.addAccount(name)
-                else -> accounts.firstOrNull { it.id == item.id }?.let { vm.updateAccount(it.copy(name = name, archived = archived)) }
+                item == null -> vm.addCategory(name)
+                else -> categories.firstOrNull { it.id == item.id }?.let { vm.updateCategory(it.copy(name = name, archived = archived)) }
             }
             editing = null
+        }
+    }
+    editingAccount?.let { a ->
+        AccountDialog(a, onDismiss = { editingAccount = null }) { saved ->
+            if (saved.id == 0L) vm.addAccount(saved) else vm.updateAccount(saved)
+            editingAccount = null
         }
     }
     if (pickingTheme) {
@@ -301,6 +323,7 @@ private fun LazyListScope.listSection(
                     Text(c.name)
                 }
             },
+            supportingContent = c.detail?.let { d -> { Text(d) } },
             trailingContent = {
                 Row {
                     IconButton(onClick = { onMove(c.id, -1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, "Move up") }
@@ -346,6 +369,99 @@ private fun LazyListScope.nameSection(title: String, hint: String, items: List<I
             Text("Add")
         }
     }
+}
+
+/** "Card · closes on the 20th, due the 5th", "Cash"… */
+private fun accountDetail(a: AccountEntity): String {
+    val kind = AccountKind.of(a.kind)
+    if (kind != AccountKind.CARD) return kind.label
+    val close = a.closeDay
+    val due = a.dueDay
+    return if (close == null || due == null) "Card · statement days not set" else "Card · closes on the ${ordinal(close)}, due the ${ordinal(due)}"
+}
+
+private fun ordinal(n: Int): String = n.toString() + when {
+    n % 100 in 11..13 -> "th"
+    n % 10 == 1 -> "st"
+    n % 10 == 2 -> "nd"
+    n % 10 == 3 -> "rd"
+    else -> "th"
+}
+
+/** Name, kind and, for a card, the statement close and due days (1–31). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccountDialog(a: AccountEntity, onDismiss: () -> Unit, onSave: (AccountEntity) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(a.name) }
+    var kind by rememberSaveable { mutableStateOf(AccountKind.of(a.kind)) }
+    var close by rememberSaveable { mutableStateOf(a.closeDay?.toString() ?: "") }
+    var due by rememberSaveable { mutableStateOf(a.dueDay?.toString() ?: "") }
+    var archived by rememberSaveable { mutableStateOf(a.archived) }
+    fun day(t: String): Int? = t.toIntOrNull()?.takeIf { it in 1..31 }
+    val card = kind == AccountKind.CARD
+    // Both days or neither.
+    val daysOk = !card || (close.isBlank() && due.isBlank()) || (day(close) != null && day(due) != null)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (a.id == 0L) "New account" else "Edit account") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    name, { name = it }, label = { Text("Name") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccountKind.entries.forEach { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })
+                    }
+                }
+                Text(
+                    when (kind) {
+                        AccountKind.BANK -> "A bank account. Spends come straight out of it."
+                        AccountKind.CARD -> "A credit card, billed once a month. Set the days to see its statement and what to set aside."
+                        AccountKind.CASH -> "Cash in hand."
+                        AccountKind.BALANCE -> "A wallet or cashback balance. Needs no card money."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (card) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            close, { v -> close = v.filter { it.isDigit() }.take(2) }, Modifier.weight(1f),
+                            label = { Text("Closes on") }, singleLine = true, isError = close.isNotBlank() && day(close) == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                        OutlinedTextField(
+                            due, { v -> due = v.filter { it.isDigit() }.take(2) }, Modifier.weight(1f),
+                            label = { Text("Due on") }, singleLine = true, isError = due.isNotBlank() && day(due) == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    Text(
+                        "Days of the month, 1–31. A day past the month's end means its last day. The bill is due on the first due day after the close.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (a.id != 0L) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Archived")
+                            Text("Hidden from pickers; past spends keep it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(archived, { archived = it })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && daysOk, onClick = {
+                onSave(a.copy(name = name, kind = kind.name, closeDay = day(close), dueDay = day(due), archived = archived))
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private fun themeLabel(mode: ThemeMode) = when (mode) {

@@ -4,7 +4,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.monthly.data.AccountEntity
+import app.monthly.data.CardInfo
+import app.monthly.data.SettlementEntity
+import app.monthly.data.StatementEntity
+import app.monthly.data.StatementTickEntity
+import app.monthly.domain.MonthSettlement
 import app.monthly.data.CategoryEntity
+import app.monthly.domain.CardMoveKind
 import app.monthly.data.ExpenseEntity
 import app.monthly.data.PersonEntity
 import app.monthly.data.PotEntity
@@ -52,6 +58,16 @@ class MainViewModel(val repo: Repository) : ViewModel() {
     val owed: StateFlow<List<PersonOwed>> = repo.owed.state(emptyList())
     val spendsForOthers: StateFlow<List<ExpenseEntity>> = repo.spendsForOthers.state(emptyList())
     val repayments: StateFlow<List<RepaymentEntity>> = repo.repayments.state(emptyList())
+    /** Card accounts with cycles and set-aside status. */
+    val cards: StateFlow<List<CardInfo>> = repo.cards.state(emptyList())
+    val statements: StateFlow<List<StatementEntity>> = repo.statements.state(emptyList())
+    val statementTicks: StateFlow<List<StatementTickEntity>> = repo.statementTicks.state(emptyList())
+    /** Months marked settled, newest first. */
+    val settled: StateFlow<Set<YearMonth>> = repo.settlements.map { l -> l.mapTo(HashSet()) { YearMonth.parse(it.month) } }.state(emptySet())
+    val settlements: StateFlow<List<SettlementEntity>> = repo.settlements.state(emptyList())
+
+    /** A month's settlement figures, from its summary. */
+    fun settlement(month: YearMonth) = repo.month(month).map { MonthSettlement.of(it) }
     val summary: StateFlow<MonthSummary?> = month.flatMapLatest { repo.month(it) }.state(null)
     /** Spends in the period on screen (day, week or month). */
     val expenses: StateFlow<List<ExpenseEntity>> = period.flatMapLatest { repo.periodExpenses(it) }.state(emptyList())
@@ -60,7 +76,6 @@ class MainViewModel(val repo: Repository) : ViewModel() {
         period.flatMapLatest { p -> if (p.span == Span.MONTH) flowOf(null) else repo.periodSummary(p) }.state(null)
     val history: StateFlow<List<MonthSummary>> = repo.history(YearMonth.now(), 6).state(emptyList())
     val currentBudget: StateFlow<Long?> = repo.month(YearMonth.now()).map { it.budgetPaise }.state(null)
-    val savingsDone = MutableStateFlow(repo.settings.savingsDoneMonth)
     val updates = UpdateModel(repo.settings, viewModelScope)
     val budgetAsked = MutableStateFlow(repo.settings.budgetAsked)
 
@@ -110,22 +125,30 @@ class MainViewModel(val repo: Repository) : ViewModel() {
     fun addCategory(name: String) = viewModelScope.launch { repo.addCategory(name) }
     fun updateCategory(c: CategoryEntity) = viewModelScope.launch { repo.updateCategory(c) }
     fun moveCategory(id: Long, delta: Int) = viewModelScope.launch { repo.moveCategory(id, delta) }
-    fun addRepayment(personId: Long, paise: Long, writeOff: Boolean = false) =
-        viewModelScope.launch { repo.addRepayment(personId, paise, writeOff = writeOff) }
+    fun addRepayment(personId: Long, paise: Long, writeOff: Boolean = false, date: LocalDate? = null) =
+        viewModelScope.launch { repo.addRepayment(personId, paise, writeOff = writeOff, date = date) }
     fun deleteRepayment(id: Long) = viewModelScope.launch { repo.deleteRepayment(id) }
     fun addPerson(name: String) = viewModelScope.launch { repo.addPerson(name) }
     fun updatePerson(p: PersonEntity) = viewModelScope.launch { repo.updatePerson(p) }
     fun addPot(name: String) = viewModelScope.launch { repo.addPot(name) }
     fun updatePot(p: PotEntity) = viewModelScope.launch { repo.updatePot(p) }
 
-    fun addAccount(name: String) = viewModelScope.launch { repo.addAccount(name) }
+    fun addAccount(a: AccountEntity) = viewModelScope.launch { repo.addAccount(a) }
+    fun startTracking(accountId: Long, from: LocalDate, startingPaise: Long) =
+        viewModelScope.launch { repo.startTracking(accountId, from, startingPaise) }
+    fun stopTracking(accountId: Long) = viewModelScope.launch { repo.stopTracking(accountId) }
+    fun addCardMove(accountId: Long, kind: CardMoveKind, paise: Long) = viewModelScope.launch { repo.addCardMove(accountId, kind, paise) }
+    fun deleteCardMove(id: Long) = viewModelScope.launch { repo.deleteCardMove(id) }
     fun updateAccount(a: AccountEntity) = viewModelScope.launch { repo.updateAccount(a) }
     fun moveAccount(id: Long, delta: Int) = viewModelScope.launch { repo.moveAccount(id, delta) }
 
-    fun markSavingsDone(m: YearMonth) {
-        repo.settings.savingsDoneMonth = m.toString()
-        savingsDone.value = m.toString()
-    }
+    fun settle(m: YearMonth, note: String = "") = viewModelScope.launch { repo.settle(m, note) }
+    fun unsettle(m: YearMonth) = viewModelScope.launch { repo.unsettle(m) }
+    fun putStatement(s: StatementEntity) = viewModelScope.launch { repo.putStatement(s) }
+    fun deleteStatement(accountId: Long, close: LocalDate) = viewModelScope.launch { repo.deleteStatement(accountId, close) }
+    fun setTick(accountId: Long, close: LocalDate, expenseId: Long, ticked: Boolean) =
+        viewModelScope.launch { repo.setTick(accountId, close, expenseId, ticked) }
+    fun updateRepayment(r: RepaymentEntity) = viewModelScope.launch { repo.updateRepayment(r) }
 
     /** Applies a settings change, then refreshes the notification, widget and alarms. */
     fun settingsChanged(change: () -> Unit) = viewModelScope.launch {

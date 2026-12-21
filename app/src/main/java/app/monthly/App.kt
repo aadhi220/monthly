@@ -17,7 +17,10 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         // Seeds on first run (which also posts the notification); otherwise just keeps the alarms armed.
-        scope.launch { if (repo.settings.seededV2) Alarms.scheduleAll(this@App, repo.settings) else repo.ensureSeeded() }
+        scope.launch {
+            repo.moveSavingsDone()
+            if (repo.settings.seededV2) Alarms.scheduleAll(this@App, repo.settings) else repo.ensureSeeded()
+        }
     }
 }
 

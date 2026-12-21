@@ -3,7 +3,9 @@ package app.monthly.data
 import android.content.Context
 import android.net.Uri
 import androidx.room3.withWriteTransaction
+import app.monthly.domain.AccountKind
 import app.monthly.domain.Analysis
+import app.monthly.domain.CardMoveKind
 import app.monthly.domain.AnalysisFilter
 import app.monthly.domain.AnalysisResult
 import app.monthly.domain.BudgetEntry
@@ -39,6 +41,21 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
     val repayments: Flow<List<RepaymentEntity>> = db.repayments().observe()
     /** Spends made (partly) for someone else, newest first. */
     val spendsForOthers: Flow<List<ExpenseEntity>> = db.expenses().observeForOthers()
+
+    val cardMoves: Flow<List<CardMoveEntity>> = db.cardMoves().observe()
+
+    /** Every card account with its cycles, spends, moves and set-aside status. */
+    val cards: Flow<List<CardInfo>> = combine(accounts, db.expenses().observeOnCards(), cardMoves) { accs, spends, moves ->
+        val today = LocalDate.now(zone)
+        val spendsBy = spends.groupBy { it.accountId }
+        val movesBy = moves.groupBy { it.accountId }
+        accs.filter { AccountKind.of(it.kind) == AccountKind.CARD }
+            .map { CardInfo.of(it, spendsBy[it.id].orEmpty(), movesBy[it.id].orEmpty(), today, zone) }
+    }
+
+    val statements: Flow<List<StatementEntity>> = db.statements().observe()
+    val statementTicks: Flow<List<StatementTickEntity>> = db.statements().observeTicks()
+    val settlements: Flow<List<SettlementEntity>> = db.settlements().observe()
 
     /** What each person still owes, most first. */
     val owed: Flow<List<PersonOwed>> = combine(spendsForOthers, repayments) { e, r ->
@@ -122,7 +139,7 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
                 db.categories().insert(Seed.categories.mapIndexed { i, (name, color) -> CategoryEntity(name = name, color = color, sortOrder = i + 1) })
             }
             if (db.accounts().all().isEmpty()) {
-                db.accounts().insert(Seed.accounts.mapIndexed { i, name -> AccountEntity(name = name, sortOrder = i + 1) })
+                db.accounts().insert(Seed.accounts.mapIndexed { i, (name, kind) -> AccountEntity(name = name, sortOrder = i + 1, kind = kind) })
             }
             if (db.budgets().all().isEmpty()) {
                 db.budgets().put(BudgetEntity(YearMonth.now(zone).toString(), Budgets.DEFAULT_PAISE))
@@ -141,14 +158,102 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
     }
 
     suspend fun deleteExpense(id: Long) {
-        db.expenses().delete(id)
+        db.withWriteTransaction {
+            db.expenses().delete(id)
+            db.statements().untickExpense(id)
+        }
         changed()
     }
 
-    /** Adds a repayment from [personId], or a write-off of what is left. */
-    suspend fun addRepayment(personId: Long, amountPaise: Long, note: String = "", writeOff: Boolean = false) {
+    /** Adds a repayment from [personId] on [date] (default today), or a write-off of what is left. */
+    suspend fun addRepayment(personId: Long, amountPaise: Long, note: String = "", writeOff: Boolean = false, date: LocalDate? = null) {
         if (amountPaise <= 0) return
-        db.repayments().insert(RepaymentEntity(personId = personId, amountPaise = amountPaise, at = System.currentTimeMillis(), note = note.trim(), writeOff = writeOff))
+        db.repayments().insert(RepaymentEntity(personId = personId, amountPaise = amountPaise, at = atOn(date), note = note.trim(), writeOff = writeOff))
+        changed()
+    }
+
+    suspend fun updateRepayment(r: RepaymentEntity) {
+        if (r.amountPaise <= 0) return
+        db.repayments().update(r.copy(note = r.note.trim()))
+        changed()
+    }
+
+    /** Now for today; noon on any other day, so the date stays put across time zones. */
+    fun atOn(date: LocalDate?): Long {
+        val today = LocalDate.now(zone)
+        return if (date == null || date == today) System.currentTimeMillis()
+        else date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    /** Saves the typed-in statement for a card's cycle, replacing an earlier one. */
+    suspend fun putStatement(s: StatementEntity) {
+        db.statements().put(s.copy(id = 0, note = s.note.trim()))
+        changed()
+    }
+
+    suspend fun deleteStatement(accountId: Long, closeDate: LocalDate) {
+        db.statements().delete(accountId, closeDate.toString())
+        changed()
+    }
+
+    /** Ticks a spend off (or clears the tick) against the statement closing on [closeDate]. */
+    suspend fun setTick(accountId: Long, closeDate: LocalDate, expenseId: Long, ticked: Boolean) {
+        if (ticked) db.statements().tick(StatementTickEntity(accountId, closeDate.toString(), expenseId))
+        else db.statements().untick(accountId, closeDate.toString(), expenseId)
+    }
+
+    /** Marks [month] settled (leftover moved, or overspend taken). */
+    suspend fun settle(month: YearMonth, note: String = "") {
+        db.settlements().put(SettlementEntity(month.toString(), System.currentTimeMillis(), note.trim()))
+        changed()
+    }
+
+    suspend fun unsettle(month: YearMonth) {
+        db.settlements().delete(month.toString())
+        changed()
+    }
+
+    suspend fun isSettled(month: YearMonth): Boolean = db.settlements().byMonth(month.toString()) != null
+
+    /** Earlier versions kept the settled month in settings: move it into the settlements table once. */
+    suspend fun moveSavingsDone() {
+        val m = settings.savingsDoneMonth
+        if (m.isEmpty()) return
+        if (runCatching { YearMonth.parse(m) }.isSuccess && db.settlements().byMonth(m) == null) {
+            db.settlements().put(SettlementEntity(m, System.currentTimeMillis()))
+        }
+        settings.savingsDoneMonth = ""
+    }
+
+    /** Starts set-aside tracking for a card from [from], with [startingPaise] already set aside. */
+    suspend fun startTracking(accountId: Long, from: LocalDate, startingPaise: Long) {
+        val acc = db.accounts().all().firstOrNull { it.id == accountId } ?: return
+        val at = from.atStartOfDay(zone).toInstant().toEpochMilli()
+        db.withWriteTransaction {
+            db.accounts().update(listOf(acc.copy(trackFrom = at)))
+            if (startingPaise > 0) {
+                db.cardMoves().insert(CardMoveEntity(accountId = accountId, amountPaise = startingPaise, at = at, kind = CardMoveKind.SET_ASIDE.name, note = "Already set aside"))
+            }
+        }
+        changed()
+    }
+
+    /** Stops tracking. The moves stay; starting again from a later day leaves them out. */
+    suspend fun stopTracking(accountId: Long) {
+        val acc = db.accounts().all().firstOrNull { it.id == accountId } ?: return
+        db.accounts().update(listOf(acc.copy(trackFrom = null)))
+        changed()
+    }
+
+    /** Records money set aside for a card, or a bill paid. */
+    suspend fun addCardMove(accountId: Long, kind: CardMoveKind, amountPaise: Long) {
+        if (amountPaise <= 0) return
+        db.cardMoves().insert(CardMoveEntity(accountId = accountId, amountPaise = amountPaise, at = System.currentTimeMillis(), kind = kind.name))
+        changed()
+    }
+
+    suspend fun deleteCardMove(id: Long) {
+        db.cardMoves().delete(id)
         changed()
     }
 
@@ -229,13 +334,28 @@ class Repository(private val context: Context, private val db: AppDatabase, val 
         changed()
     }
 
-    suspend fun addAccount(name: String) {
-        db.accounts().insert(listOf(AccountEntity(name = name.trim(), sortOrder = db.accounts().maxOrder() + 1)))
+    suspend fun addAccount(a: AccountEntity) {
+        val card = AccountKind.of(a.kind) == AccountKind.CARD
+        db.accounts().insert(listOf(
+            a.copy(
+                id = 0, name = a.name.trim(), sortOrder = db.accounts().maxOrder() + 1,
+                closeDay = a.closeDay?.takeIf { card }?.coerceIn(1, 31), dueDay = a.dueDay?.takeIf { card }?.coerceIn(1, 31), trackFrom = null,
+            ),
+        ))
         changed()
     }
 
     suspend fun updateAccount(a: AccountEntity) {
-        db.accounts().update(listOf(a.copy(name = a.name.trim())))
+        val card = AccountKind.of(a.kind) == AccountKind.CARD
+        // Statement days and tracking only mean something on a card.
+        db.accounts().update(listOf(
+            a.copy(
+                name = a.name.trim(),
+                closeDay = a.closeDay?.takeIf { card }?.coerceIn(1, 31),
+                dueDay = a.dueDay?.takeIf { card }?.coerceIn(1, 31),
+                trackFrom = a.trackFrom?.takeIf { card },
+            ),
+        ))
         changed()
     }
 

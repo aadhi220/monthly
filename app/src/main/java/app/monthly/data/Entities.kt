@@ -69,6 +69,27 @@ data class AccountEntity(
     val name: String,
     @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
     val archived: Boolean = false,
+    /** An [app.monthly.domain.AccountKind] name: BANK, CARD, CASH or BALANCE. */
+    @ColumnInfo(defaultValue = "BANK") val kind: String = "BANK",
+    /** A card's statement close day, 1–31 (clamped to short months). Null until set. */
+    @ColumnInfo(name = "close_day") val closeDay: Int? = null,
+    /** A card's bill due day, 1–31: the first such day after the close. */
+    @ColumnInfo(name = "due_day") val dueDay: Int? = null,
+    /** Set-aside tracking counts card spends from this day (epoch millis, start of day). Null: not tracked. */
+    @ColumnInfo(name = "track_from") val trackFrom: Long? = null,
+)
+
+/** Money set aside for a card bill ([kind] SET_ASIDE), or the bill paid (BILL_PAID). */
+@Entity(tableName = "card_moves", indices = [Index("account_id"), Index("at")])
+data class CardMoveEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "account_id") val accountId: Long,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    /** Epoch millis. */
+    val at: Long,
+    /** An [app.monthly.domain.CardMoveKind] name. */
+    val kind: String,
+    val note: String = "",
 )
 
 /**
@@ -131,4 +152,41 @@ data class RepaymentEntity(
 data class BudgetEntity(
     @PrimaryKey @ColumnInfo(name = "from_month") val fromMonth: String,
     @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+)
+
+/**
+ * A card statement as typed in from the bank's PDF or app: the spends total for the cycle
+ * that closed on [closeDate] ("2026-12-20"), and optionally the amount and date due.
+ */
+@Entity(tableName = "statements", indices = [Index(value = ["account_id", "close_date"], unique = true)])
+data class StatementEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "account_id") val accountId: Long,
+    @ColumnInfo(name = "close_date") val closeDate: String,
+    @ColumnInfo(name = "spends_paise") val spendsPaise: Long,
+    @ColumnInfo(name = "due_paise") val duePaise: Long? = null,
+    /** "2027-01-05", for reference. */
+    @ColumnInfo(name = "due_date") val dueDate: String? = null,
+    val note: String = "",
+)
+
+/**
+ * A spend ticked off against a card statement (the cycle closing on [closeDate]). Keyed by card
+ * and close date, so ticks work before a statement total is typed in. A tick for a deleted
+ * spend is removed with it, and ignored if one is ever left behind.
+ */
+@Entity(tableName = "statement_ticks", primaryKeys = ["account_id", "close_date", "expense_id"], indices = [Index("expense_id")])
+data class StatementTickEntity(
+    @ColumnInfo(name = "account_id") val accountId: Long,
+    @ColumnInfo(name = "close_date") val closeDate: String,
+    @ColumnInfo(name = "expense_id") val expenseId: Long,
+)
+
+/** A month ("2026-12") marked settled: leftover moved to Savings, or overspend taken from Emergency. */
+@Entity(tableName = "settlements")
+data class SettlementEntity(
+    @PrimaryKey val month: String,
+    /** Epoch millis. */
+    @ColumnInfo(name = "settled_at") val settledAt: Long,
+    val note: String = "",
 )
